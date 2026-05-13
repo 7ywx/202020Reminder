@@ -250,7 +250,7 @@ You can also use the included GitHub Actions workflow to build release artifacts
 - [X] Popup / notification / fullscreen reminder modes
 - [X] Control panel and settings dialog
 - [X] GitHub-friendly screenshots and bilingual README
-- [ ] Auto start on boot
+- [X] Auto start on boot
 - [ ] Idle detection
 - [ ] Multi-language UI inside the app
 - [ ] Portable `.exe` release

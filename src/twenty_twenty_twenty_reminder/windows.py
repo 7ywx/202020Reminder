@@ -370,6 +370,9 @@ class SettingsDialog(QDialog):
         self.start_paused = QCheckBox("启动后先等待点击开始")
         self.start_paused.setChecked(settings.start_paused)
 
+        self.start_on_boot = QCheckBox("开机时自动启动202020Reminder")
+        self.start_on_boot.setChecked(settings.start_on_boot)
+
         reminder_mode_tip = QLabel("提醒方式可多选；若全部关闭，程序会自动保留“小弹窗置顶提醒”。")
         reminder_mode_tip.setWordWrap(True)
         reminder_mode_tip.setStyleSheet("color: #64748b;")
@@ -389,6 +392,7 @@ class SettingsDialog(QDialog):
         form.addRow(self.enable_fullscreen)
         form.addRow(self.always_on_top)
         form.addRow(self.start_paused)
+        form.addRow(self.start_on_boot)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -413,6 +417,7 @@ class SettingsDialog(QDialog):
                 "enable_fullscreen": self.enable_fullscreen.isChecked(),
                 "always_on_top": self.always_on_top.isChecked(),
                 "start_paused": self.start_paused.isChecked(),
+                "start_on_boot": self.start_on_boot.isChecked(),
             }
         )
 
@@ -607,4 +612,3 @@ class DashboardDialog(QDialog):
                 QSystemTrayIcon.MessageIcon.Information,
                 1800,
             )
-

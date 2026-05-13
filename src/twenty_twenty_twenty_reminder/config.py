@@ -48,6 +48,7 @@ class Settings:
     enable_fullscreen: bool = False
     always_on_top: bool = True
     start_paused: bool = True
+    start_on_boot: bool = False
     snooze_minutes: int = 1
 
     @classmethod
@@ -67,6 +68,7 @@ class Settings:
         cleaned["enable_fullscreen"] = bool(cleaned["enable_fullscreen"])
         cleaned["always_on_top"] = bool(cleaned["always_on_top"])
         cleaned["start_paused"] = bool(cleaned["start_paused"])
+        cleaned["start_on_boot"] = bool(cleaned["start_on_boot"])
         cleaned["snooze_minutes"] = _clamp_int(cleaned["snooze_minutes"], 1, 30, 1)
 
         # Avoid a silent reminder when the user accidentally disables all visual modes.
