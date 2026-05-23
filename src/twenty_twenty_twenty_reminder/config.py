@@ -11,6 +11,8 @@ from typing import Any
 APP_NAME = "202020Reminder"
 APP_PACKAGE = "twenty_twenty_twenty_reminder"
 CONFIG_VERSION = 3
+SNOOZE_MINUTES_MIN = 1
+SNOOZE_MINUTES_MAX = 10
 
 
 def app_data_dir() -> Path:
@@ -69,7 +71,12 @@ class Settings:
         cleaned["always_on_top"] = bool(cleaned["always_on_top"])
         cleaned["start_paused"] = bool(cleaned["start_paused"])
         cleaned["start_on_boot"] = bool(cleaned["start_on_boot"])
-        cleaned["snooze_minutes"] = _clamp_int(cleaned["snooze_minutes"], 1, 30, 1)
+        cleaned["snooze_minutes"] = _clamp_int(
+            cleaned["snooze_minutes"],
+            SNOOZE_MINUTES_MIN,
+            SNOOZE_MINUTES_MAX,
+            SNOOZE_MINUTES_MIN,
+        )
 
         # Avoid a silent reminder when the user accidentally disables all visual modes.
         if not (cleaned["enable_notifications"] or cleaned["enable_popup"] or cleaned["enable_fullscreen"]):

@@ -15,7 +15,7 @@ def test_settings_clamps_invalid_values() -> None:
     )
     assert settings.work_minutes == 1
     assert settings.break_seconds == 20
-    assert settings.snooze_minutes == 30
+    assert settings.snooze_minutes == 10
     assert settings.distance_text == "20英尺/约6米以外"
 
 

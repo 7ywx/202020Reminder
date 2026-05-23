@@ -61,7 +61,7 @@ class EyeBreakController(QObject):
         window = BreakPromptWindow(self.settings, fullscreen=fullscreen)
         window.start_requested.connect(self.begin_break_countdown)
         window.skipped.connect(self.skip_break)
-        window.snoozed.connect(lambda: self.snooze(minutes=self.settings.snooze_minutes))
+        window.snoozed.connect(self.snooze)
         return window
 
     def _make_break_window(self, *, fullscreen: bool) -> BreakWindow:
