@@ -7,6 +7,7 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -22,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .config import Settings
+from .config import SNOOZE_MINUTES_MAX, SNOOZE_MINUTES_MIN, Settings
 from .constants import APP_DISPLAY_NAME, APP_VERSION, DEFAULT_DISTANCE_TEXT, format_mmss
 
 if TYPE_CHECKING:
@@ -38,7 +39,7 @@ class BreakPromptWindow(QWidget):
 
     start_requested = Signal()
     skipped = Signal()
-    snoozed = Signal()
+    snoozed = Signal(int)
 
     def __init__(self, settings: Settings, *, fullscreen: bool = False) -> None:
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -114,16 +115,22 @@ class BreakPromptWindow(QWidget):
 
         self.start_button = QPushButton(f"开始休息{settings.break_seconds}秒")
         self.start_button.setObjectName("primaryButton")
-        self.snooze_button = QPushButton(f"稍后{settings.snooze_minutes}分钟")
+        self.snooze_minutes = QComboBox()
+        for minutes in range(SNOOZE_MINUTES_MIN, SNOOZE_MINUTES_MAX + 1):
+            self.snooze_minutes.addItem(f"{minutes}分钟", minutes)
+        selected_minutes = min(max(settings.snooze_minutes, SNOOZE_MINUTES_MIN), SNOOZE_MINUTES_MAX)
+        self.snooze_minutes.setCurrentIndex(selected_minutes - SNOOZE_MINUTES_MIN)
+        self.snooze_button = QPushButton("稍后提醒")
         self.skip_button = QPushButton("跳过本次")
         self.start_button.clicked.connect(self.start_requested.emit)
-        self.snooze_button.clicked.connect(self.snoozed.emit)
+        self.snooze_button.clicked.connect(self._snooze_selected_minutes)
         self.skip_button.clicked.connect(self.skipped.emit)
 
         button_layout = QHBoxLayout()
         button_layout.setSpacing(12)
         button_layout.addStretch(1)
         button_layout.addWidget(self.start_button)
+        button_layout.addWidget(self.snooze_minutes)
         button_layout.addWidget(self.snooze_button)
         button_layout.addWidget(self.skip_button)
         button_layout.addStretch(1)
@@ -157,6 +164,9 @@ class BreakPromptWindow(QWidget):
         self.raise_()
         self.activateWindow()
 
+    def _snooze_selected_minutes(self) -> None:
+        self.snoozed.emit(int(self.snooze_minutes.currentData()))
+
     def _move_to_center(self) -> None:
         screen = QApplication.primaryScreen()
         if screen is None:
@@ -170,7 +180,7 @@ class BreakPromptWindow(QWidget):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         event.ignore()
         self.hide()
-        self.snoozed.emit()
+        self._snooze_selected_minutes()
 
 
 class BreakWindow(QWidget):
@@ -346,7 +356,7 @@ class SettingsDialog(QDialog):
         self.break_seconds.setValue(settings.break_seconds)
 
         self.snooze_minutes = QSpinBox()
-        self.snooze_minutes.setRange(1, 30)
+        self.snooze_minutes.setRange(SNOOZE_MINUTES_MIN, SNOOZE_MINUTES_MAX)
         self.snooze_minutes.setSuffix("分钟")
         self.snooze_minutes.setValue(settings.snooze_minutes)
 
@@ -370,6 +380,9 @@ class SettingsDialog(QDialog):
         self.start_paused = QCheckBox("启动后先等待点击开始")
         self.start_paused.setChecked(settings.start_paused)
 
+        self.start_on_boot = QCheckBox("开机时自动启动202020Reminder")
+        self.start_on_boot.setChecked(settings.start_on_boot)
+
         reminder_mode_tip = QLabel("提醒方式可多选；若全部关闭，程序会自动保留“小弹窗置顶提醒”。")
         reminder_mode_tip.setWordWrap(True)
         reminder_mode_tip.setStyleSheet("color: #64748b;")
@@ -389,6 +402,7 @@ class SettingsDialog(QDialog):
         form.addRow(self.enable_fullscreen)
         form.addRow(self.always_on_top)
         form.addRow(self.start_paused)
+        form.addRow(self.start_on_boot)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -413,6 +427,7 @@ class SettingsDialog(QDialog):
                 "enable_fullscreen": self.enable_fullscreen.isChecked(),
                 "always_on_top": self.always_on_top.isChecked(),
                 "start_paused": self.start_paused.isChecked(),
+                "start_on_boot": self.start_on_boot.isChecked(),
             }
         )
 
@@ -607,4 +622,3 @@ class DashboardDialog(QDialog):
                 QSystemTrayIcon.MessageIcon.Information,
                 1800,
             )
-

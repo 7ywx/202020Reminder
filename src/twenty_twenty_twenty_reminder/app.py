@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QStyle,
 
 from .config import load_settings, load_stats, save_settings, save_stats
 from .constants import APP_DISPLAY_NAME, asset_path, format_mmss
+from .startup import StartupRegistryError, is_startup_enabled, set_startup_enabled
 from .timer_state import ReminderClock
 from .windows import BreakPromptWindow, BreakWindow, DashboardDialog, SettingsDialog
 
@@ -18,6 +19,7 @@ class EyeBreakController(QObject):
         super().__init__()
         self.app = app
         self.settings = load_settings()
+        self.settings.start_on_boot = self._startup_enabled_from_registry(self.settings.start_on_boot)
         self.stats = load_stats()
         self.is_started = not self.settings.start_paused
         self.is_paused = self.settings.start_paused
@@ -59,7 +61,7 @@ class EyeBreakController(QObject):
         window = BreakPromptWindow(self.settings, fullscreen=fullscreen)
         window.start_requested.connect(self.begin_break_countdown)
         window.skipped.connect(self.skip_break)
-        window.snoozed.connect(lambda: self.snooze(minutes=self.settings.snooze_minutes))
+        window.snoozed.connect(self.snooze)
         return window
 
     def _make_break_window(self, *, fullscreen: bool) -> BreakWindow:
@@ -395,15 +397,42 @@ class EyeBreakController(QObject):
         self._refresh_menu()
 
     def open_settings(self) -> None:
+        self.settings.start_on_boot = self._startup_enabled_from_registry(self.settings.start_on_boot)
         dialog = SettingsDialog(self.settings)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.settings = dialog.to_settings()
+            next_settings = dialog.to_settings()
+            startup_error = self._sync_startup_setting(next_settings.start_on_boot)
+            if startup_error is not None:
+                next_settings.start_on_boot = self.settings.start_on_boot
+            self.settings = next_settings
             save_settings(self.settings)
             self._recreate_windows()
             if not self.is_on_break and not self.is_waiting_break_confirmation:
                 self.reset_work_timer(start=self.is_started and not self.is_paused)
             self._refresh_menu()
-            self.tray.showMessage("202020Reminder", "设置已保存。", QSystemTrayIcon.MessageIcon.Information, 2500)
+            if startup_error is None:
+                self.tray.showMessage("202020Reminder", "设置已保存。", QSystemTrayIcon.MessageIcon.Information, 2500)
+            else:
+                QMessageBox.warning(None, "开机自启动设置失败", str(startup_error))
+                self.tray.showMessage(
+                    "202020Reminder",
+                    "设置已保存，但开机自启动同步失败。",
+                    QSystemTrayIcon.MessageIcon.Warning,
+                    3500,
+                )
+
+    def _startup_enabled_from_registry(self, fallback: bool) -> bool:
+        try:
+            return is_startup_enabled()
+        except StartupRegistryError:
+            return fallback
+
+    def _sync_startup_setting(self, enabled: bool) -> StartupRegistryError | None:
+        try:
+            set_startup_enabled(enabled)
+        except StartupRegistryError as exc:
+            return exc
+        return None
 
     def _recreate_windows(self) -> None:
         self._hide_prompt_windows()
