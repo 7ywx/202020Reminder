@@ -11,6 +11,7 @@ from .config import load_settings, load_stats, save_settings, save_stats
 from .constants import APP_DISPLAY_NAME, asset_path, format_mmss
 from .startup import StartupRegistryError, is_startup_enabled, set_startup_enabled
 from .timer_state import ReminderClock
+from .tray_menu import resolve_tray_menu_state
 from .windows import BreakPromptWindow, BreakWindow, DashboardDialog, SettingsDialog
 
 
@@ -121,23 +122,19 @@ class EyeBreakController(QObject):
 
     def _refresh_menu(self) -> None:
         self.countdown_action.setText(self._countdown_menu_text())
-        if self.is_waiting_break_confirmation:
-            self.start_action.setText(f"开始休息{self.settings.break_seconds}秒")
-            self.start_action.setEnabled(True)
-        elif not self.is_started:
-            self.start_action.setText("开始")
-            self.start_action.setEnabled(True)
-        elif self.is_paused:
-            self.start_action.setText("继续")
-            self.start_action.setEnabled(True)
-        else:
-            self.start_action.setText("正在计时")
-            self.start_action.setEnabled(False)
-
-        self.pause_action.setText("继续" if self.is_paused else "暂停")
-        self.pause_action.setEnabled(self.is_started and not self.is_on_break and not self.is_waiting_break_confirmation)
-        self.start_break_action.setEnabled(self.is_started and not self.is_on_break and not self.is_waiting_break_confirmation)
-        self.reset_action.setEnabled(not self.is_on_break and not self.is_waiting_break_confirmation)
+        menu_state = resolve_tray_menu_state(
+            break_seconds=self.settings.break_seconds,
+            is_waiting_break_confirmation=self.is_waiting_break_confirmation,
+            is_started=self.is_started,
+            is_paused=self.is_paused,
+            is_on_break=self.is_on_break,
+        )
+        self.start_action.setText(menu_state.start_text)
+        self.start_action.setEnabled(menu_state.start_enabled)
+        self.pause_action.setText(menu_state.pause_text)
+        self.pause_action.setEnabled(menu_state.pause_enabled)
+        self.start_break_action.setEnabled(menu_state.break_enabled)
+        self.reset_action.setEnabled(menu_state.reset_enabled)
         self.tray.setToolTip(self._tooltip())
         if self.dashboard_dialog is not None:
             self.dashboard_dialog.refresh()
