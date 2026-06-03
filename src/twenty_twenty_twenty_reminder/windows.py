@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QCloseEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -48,6 +48,9 @@ class BreakPromptWindow(QWidget):
         super().__init__(None, flags)
         self.settings = settings
         self.fullscreen = fullscreen
+        # 无边框窗口没有系统标题栏，Windows 不会自动提供拖动区域。
+        # 这里记录鼠标按下时的偏移量，后续移动时用它保持窗口和指针的相对位置不跳变。
+        self._drag_offset: QPoint | None = None
 
         self.setWindowTitle(APP_DISPLAY_NAME)
         self.setObjectName("promptWindow")
@@ -140,6 +143,11 @@ class BreakPromptWindow(QWidget):
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         hint.setWordWrap(True)
 
+        # 只把非交互区域设为可拖动，避免按钮和下拉框的点击、展开行为被拖动逻辑抢走。
+        for draggable_widget in (self, card, brand, title, tip, hint):
+            draggable_widget.installEventFilter(self)
+            draggable_widget.setCursor(Qt.CursorShape.OpenHandCursor)
+
         main_layout.addWidget(brand)
         main_layout.addWidget(title)
         main_layout.addWidget(tip)
@@ -166,6 +174,32 @@ class BreakPromptWindow(QWidget):
 
     def _snooze_selected_minutes(self) -> None:
         self.snoozed.emit(int(self.snooze_minutes.currentData()))
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if isinstance(event, QMouseEvent) and self._handle_drag_event(event):
+            return True
+        return super().eventFilter(watched, event)
+
+    def _handle_drag_event(self, event: QMouseEvent) -> bool:
+        if self.fullscreen:
+            # 全屏提醒本身占满屏幕，拖动会让窗口离开全屏状态，反而削弱强提醒的语义。
+            return False
+
+        if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return True
+
+        if event.type() == QEvent.Type.MouseMove and self._drag_offset is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            return True
+
+        if event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = None
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+            return True
+
+        return False
 
     def _move_to_center(self) -> None:
         screen = QApplication.primaryScreen()
