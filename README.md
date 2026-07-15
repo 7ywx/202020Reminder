@@ -42,7 +42,7 @@ Long screen sessions make it easy to forget to blink, look away, or take a short
 - **Windows tray app**: runs quietly in the background
 - **Clear countdowns**: 20-minute eye-use countdown and 20-second break countdown
 - **Flexible reminders**: tray notification, popup reminder, and fullscreen overlay
-- **Local-only statistics**: completed breaks, skipped breaks, snoozes, total rest time, and completion rate
+- **Local day/week statistics**: hourly in-app focus time, break outcomes, completion rate, and 365 days of history
 - **Privacy-first**: no ads, no account, no tracking
 
 > This project is not medical software and is not a substitute for professional diagnosis or treatment.
@@ -139,7 +139,8 @@ Launch app
 - Visible 20-minute countdown and progress bar
 - 20-second break countdown
 - Tray notification, popup reminder, and fullscreen overlay
-- Today’s local statistics:
+- Local day/week statistics (365-day retention):
+  - hourly in-app focus time
   - completed breaks
   - skipped breaks
   - snoozed reminders
@@ -246,7 +247,7 @@ You can also use the included GitHub Actions workflow to build release artifacts
 - [X] Windows tray app
 - [X] 20-minute countdown
 - [X] 20-second break timer
-- [X] Daily local statistics
+- [X] Day/week local statistics and historical trends
 - [X] Popup / notification / fullscreen reminder modes
 - [X] Control panel and settings dialog
 - [X] GitHub-friendly screenshots and bilingual README

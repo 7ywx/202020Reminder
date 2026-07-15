@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from twenty_twenty_twenty_reminder.config import DailyStats, Settings, load_settings, save_settings
+from twenty_twenty_twenty_reminder.config import Settings, load_settings, save_settings
 from twenty_twenty_twenty_reminder.timer_state import ReminderClock
 
 
@@ -28,16 +28,6 @@ def test_settings_keeps_at_least_one_visual_reminder() -> None:
         }
     )
     assert settings.enable_popup is True
-
-
-def test_daily_stats_completion_rate() -> None:
-    stats = DailyStats(completed_breaks=8, skipped_breaks=2)
-    assert stats.completion_rate == 0.8
-
-
-def test_daily_stats_handles_empty_rate() -> None:
-    stats = DailyStats()
-    assert stats.completion_rate == 0.0
 
 
 def test_default_starts_waiting_for_user() -> None:
