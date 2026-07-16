@@ -196,6 +196,28 @@ uv run ruff check .
 
 ## Build a Windows executable
 
+### Local build
+
+Use the shared build script for reproducible builds. It locks dependency resolution and then invokes PyInstaller:
+
+```powershell
+.\scripts\build-windows.ps1
+```
+
+If you intentionally changed dependencies in `pyproject.toml` and need to update `uv.lock`, run:
+
+```powershell
+.\scripts\build-windows.ps1 -UpdateLock
+```
+
+To run the same tests, lint checks, and packaging flow used by GitHub, run:
+
+```powershell
+.\scripts\build-windows.ps1 -RunChecks
+```
+
+The original commands remain available:
+
 ```bash
 uv sync --extra dev
 uv run python -m PyInstaller 202020Reminder.spec
@@ -207,7 +229,29 @@ The executable will be generated here:
 dist/202020Reminder.exe
 ```
 
-You can also use the included GitHub Actions workflow to build release artifacts automatically.
+To pull the latest clean `develop` branch and build it with one command, run:
+
+```powershell
+.\scripts\update-and-build.ps1
+```
+
+This script requires a clean working tree and uses `git pull --ff-only`. It stops when branches have diverged and never stashes, overwrites, or merges local changes automatically.
+
+To run tests and lint checks after pulling, use:
+
+```powershell
+.\scripts\update-and-build.ps1 -RunChecks
+```
+
+### GitHub automated build
+
+`.github/workflows/release.yml` runs the same build script with mandatory tests and lint checks on a GitHub-hosted Windows runner when:
+
+- Code is pushed to `develop`.
+- A `v*` version tag such as `v0.4.3` is pushed.
+- The workflow is started manually from the GitHub Actions page.
+
+After a successful run, download the executable from the run's `Artifacts` section. Artifacts are retained for 30 days and include the source branch or tag in the file name.
 
 ---
 
@@ -223,6 +267,8 @@ You can also use the included GitHub Actions workflow to build release artifacts
 │  ├─ __init__.py
 │  └─ __main__.py
 ├─ scripts/
+│  ├─ build-windows.ps1
+│  ├─ update-and-build.ps1
 │  └─ run_202020reminder.py
 ├─ tests/
 │  └─ test_config.py

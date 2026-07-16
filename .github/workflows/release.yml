@@ -1,49 +1,9 @@
-# name: Build Windows Release
-
-# on:
-#   push:
-#     tags:
-#       - "v*"
-#   workflow_dispatch:
-
-# jobs:
-#   build-windows:
-#     runs-on: windows-latest
-
-#     steps:
-#       - name: Checkout
-#         uses: actions/checkout@v4
-
-#       - name: Install uv
-#         uses: astral-sh/setup-uv@v8.1.0
-#         with:
-#           enable-cache: true
-
-#       - name: Set up Python
-#         run: uv python install 3.12
-
-#       - name: Install dependencies
-#         run: uv sync --extra dev
-
-#       - name: Run tests
-#         run: uv run pytest
-
-#       - name: Run lint
-#         run: uv run ruff check .
-
-#       - name: Build executable
-#         run: uv run pyinstaller --noconsole --onefile --name 202020Reminder --collect-data twenty_twenty_twenty_reminder scripts/run_202020reminder.py
-
-#       - name: Upload artifact
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: 202020Reminder-windows
-#           path: dist/202020Reminder.exe
-
-name: Build Windows Release
+name: Build Windows Executable
 
 on:
   push:
+    branches:
+      - develop
     tags:
       - "v*"
   workflow_dispatch:
@@ -54,42 +14,47 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
+# 同一分支出现连续推送时，仅保留最新一次构建，减少无意义的重复排队和资源消耗。
+# 标签使用各自独立的 ref，因此不同版本标签之间不会互相取消。
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
+    name: Test and build Windows x64
     runs-on: windows-latest
+    timeout-minutes: 20
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v5
 
       - name: Install uv
         uses: astral-sh/setup-uv@v8.1.0
         with:
           enable-cache: true
+          cache-dependency-glob: uv.lock
 
-      - name: Set up Python
+      - name: Install Python 3.12
         run: uv python install 3.12
 
-      - name: Install dependencies
-        run: uv sync --extra dev
-
-      - name: Run tests
-        run: uv run pytest
-
-      - name: Run lint
-        run: uv run ruff check . --output-format=github
-
-      - name: Build executable
-        run: uv run python -m PyInstaller 202020Reminder.spec
+      # GitHub 与本地共用同一构建入口，确保依赖同步、质量检查和 PyInstaller 参数不会逐渐不一致。
+      - name: Test and build executable
+        shell: pwsh
+        run: .\scripts\build-windows.ps1 -RunChecks
 
       - name: Rename executable
         shell: pwsh
         run: |
+          # 使用分支名或标签名标识文件来源，下载多个构建产物时不会互相混淆。
           New-Item -ItemType Directory -Force -Path release
-          Copy-Item dist/202020Reminder.exe release/202020Reminder-${{ github.ref_name }}-windows-x64.exe
+          Copy-Item -LiteralPath dist/202020Reminder.exe -Destination release/202020Reminder-${{ github.ref_name }}-windows-x64.exe
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
-          name: 202020Reminder-${{ github.ref_name }}-windows-x64
+          name: 202020Reminder-${{ github.ref_name }}-${{ github.run_number }}-windows-x64
           path: release/202020Reminder-${{ github.ref_name }}-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 30

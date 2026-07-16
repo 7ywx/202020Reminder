@@ -195,6 +195,28 @@ uv run ruff check .
 
 ## 打包Windows可执行文件
 
+### 本地构建
+
+推荐使用统一构建脚本。脚本会锁定依赖版本，然后调用PyInstaller：
+
+```powershell
+.\scripts\build-windows.ps1
+```
+
+如果刚刚修改了`pyproject.toml`中的依赖，需要同步更新`uv.lock`，可以执行：
+
+```powershell
+.\scripts\build-windows.ps1 -UpdateLock
+```
+
+需要在本地执行与GitHub相同的测试、代码检查和打包流程时，可以执行：
+
+```powershell
+.\scripts\build-windows.ps1 -RunChecks
+```
+
+也可以继续手动执行原始命令：
+
 ```bash
 uv sync --extra dev
 uv run python -m PyInstaller 202020Reminder.spec
@@ -206,7 +228,30 @@ uv run python -m PyInstaller 202020Reminder.spec
 dist/202020Reminder.exe
 ```
 
-也可以使用仓库中已经配置好的GitHub Actions，在发布版本时自动生成构建产物。
+需要一键完成“拉取`develop`分支最新代码并打包”时，确保工作区没有未提交修改，然后执行：
+
+```powershell
+.\scripts\update-and-build.ps1
+```
+
+该脚本使用`git pull --ff-only`，分支发生分叉时会停止，不会自动创建合并提交，也不会自动覆盖或暂存本地修改。
+
+如果希望拉取后同时运行测试和代码检查，可以执行：
+
+```powershell
+.\scripts\update-and-build.ps1 -RunChecks
+```
+
+### GitHub自动构建
+
+`.github/workflows/release.yml`会在以下情况使用GitHub提供的Windows构建环境自动运行相同的构建脚本，并强制执行测试和代码检查：
+
+- 向`develop`分支推送代码；
+- 推送`v*`格式的版本标签，例如`v0.4.3`；
+- 在GitHub Actions页面手动运行工作流。
+
+构建成功后，进入对应的GitHub Actions运行记录，在`Artifacts`区域下载产物。产物保留30天，文件名包含分支名或标签名。
+
 ---
 
 ## 项目结构
@@ -221,6 +266,8 @@ dist/202020Reminder.exe
 │  ├─ __init__.py
 │  └─ __main__.py
 ├─ scripts/
+│  ├─ build-windows.ps1
+│  ├─ update-and-build.ps1
 │  └─ run_202020reminder.py
 ├─ tests/
 │  └─ test_config.py
