@@ -42,7 +42,7 @@ Long screen sessions make it easy to forget to blink, look away, or take a short
 - **Windows tray app**: runs quietly in the background
 - **Clear countdowns**: 20-minute eye-use countdown and 20-second break countdown
 - **Flexible reminders**: tray notification, popup reminder, and fullscreen overlay
-- **Local-only statistics**: completed breaks, skipped breaks, snoozes, total rest time, and completion rate
+- **Local day/week statistics**: hourly in-app focus time, break outcomes, completion rate, and 365 days of history
 - **Privacy-first**: no ads, no account, no tracking
 
 > This project is not medical software and is not a substitute for professional diagnosis or treatment.
@@ -139,7 +139,8 @@ Launch app
 - Visible 20-minute countdown and progress bar
 - 20-second break countdown
 - Tray notification, popup reminder, and fullscreen overlay
-- Today’s local statistics:
+- Local day/week statistics (365-day retention):
+  - hourly in-app focus time
   - completed breaks
   - skipped breaks
   - snoozed reminders
@@ -195,6 +196,28 @@ uv run ruff check .
 
 ## Build a Windows executable
 
+### Local build
+
+Use the shared build script for reproducible builds. It locks dependency resolution and then invokes PyInstaller:
+
+```powershell
+.\scripts\build-windows.ps1
+```
+
+If you intentionally changed dependencies in `pyproject.toml` and need to update `uv.lock`, run:
+
+```powershell
+.\scripts\build-windows.ps1 -UpdateLock
+```
+
+To run the same tests, lint checks, and packaging flow used by GitHub, run:
+
+```powershell
+.\scripts\build-windows.ps1 -RunChecks
+```
+
+The original commands remain available:
+
 ```bash
 uv sync --extra dev
 uv run python -m PyInstaller 202020Reminder.spec
@@ -206,7 +229,29 @@ The executable will be generated here:
 dist/202020Reminder.exe
 ```
 
-You can also use the included GitHub Actions workflow to build release artifacts automatically.
+To pull the latest clean `develop` branch and build it with one command, run:
+
+```powershell
+.\scripts\update-and-build.ps1
+```
+
+This script requires a clean working tree and uses `git pull --ff-only`. It stops when branches have diverged and never stashes, overwrites, or merges local changes automatically.
+
+To run tests and lint checks after pulling, use:
+
+```powershell
+.\scripts\update-and-build.ps1 -RunChecks
+```
+
+### GitHub automated build
+
+`.github/workflows/release.yml` runs the same build script with mandatory tests and lint checks on a GitHub-hosted Windows runner when:
+
+- Code is pushed to `develop`.
+- A `v*` version tag such as `v0.4.3` is pushed.
+- The workflow is started manually from the GitHub Actions page.
+
+After a successful run, download the executable from the run's `Artifacts` section. Artifacts are retained for 30 days and include the source branch or tag in the file name.
 
 ---
 
@@ -222,6 +267,8 @@ You can also use the included GitHub Actions workflow to build release artifacts
 │  ├─ __init__.py
 │  └─ __main__.py
 ├─ scripts/
+│  ├─ build-windows.ps1
+│  ├─ update-and-build.ps1
 │  └─ run_202020reminder.py
 ├─ tests/
 │  └─ test_config.py
@@ -246,7 +293,7 @@ You can also use the included GitHub Actions workflow to build release artifacts
 - [X] Windows tray app
 - [X] 20-minute countdown
 - [X] 20-second break timer
-- [X] Daily local statistics
+- [X] Day/week local statistics and historical trends
 - [X] Popup / notification / fullscreen reminder modes
 - [X] Control panel and settings dialog
 - [X] GitHub-friendly screenshots and bilingual README

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,16 +16,12 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSpinBox,
-    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
 from .config import SNOOZE_MINUTES_MAX, SNOOZE_MINUTES_MIN, Settings
-from .constants import APP_DISPLAY_NAME, APP_VERSION, DEFAULT_DISTANCE_TEXT, format_mmss
-
-if TYPE_CHECKING:
-    from .app import EyeBreakController
+from .constants import APP_DISPLAY_NAME, DEFAULT_DISTANCE_TEXT
 
 class BreakPromptWindow(QWidget):
     """Ask the user to explicitly start the 20-second eye break.
@@ -464,195 +458,3 @@ class SettingsDialog(QDialog):
                 "start_on_boot": self.start_on_boot.isChecked(),
             }
         )
-
-
-class DashboardDialog(QDialog):
-    def __init__(self, controller: "EyeBreakController", parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.controller = controller
-        self.setWindowTitle(f"控制面板 - {APP_DISPLAY_NAME} v{APP_VERSION}")
-        self.setMinimumWidth(560)
-        # QDialog 在 Windows 上默认更像“对话框”，部分环境不会显示最小化按钮。
-        # 这里显式使用标准 Window 标题栏，并启用系统菜单、最小化按钮和关闭按钮。
-        self.setWindowFlags(
-            Qt.WindowType.Window
-            | Qt.WindowType.WindowTitleHint
-            | Qt.WindowType.WindowSystemMenuHint
-            | Qt.WindowType.WindowMinimizeButtonHint
-            | Qt.WindowType.WindowCloseButtonHint
-        )
-
-        title = QLabel("今天的20-20-20完成情况")
-        title.setStyleSheet("font-size: 22px; font-weight: 800;")
-
-        self.status_label = QLabel()
-        self.status_label.setStyleSheet("font-size: 14px; color: #334155;")
-        self.next_label = QLabel()
-        self.next_label.setStyleSheet("font-size: 14px; color: #2563eb;")
-        self.next_label.setWordWrap(True)
-
-        self.countdown_title = QLabel("本轮用眼倒计时")
-        self.countdown_title.setStyleSheet("font-size: 13px; color: #64748b;")
-        self.countdown_value = QLabel()
-        self.countdown_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.countdown_value.setStyleSheet("font-size: 42px; font-weight: 900; color: #0f172a;")
-
-        self.countdown_bar = QProgressBar()
-        self.countdown_bar.setTextVisible(False)
-        self.countdown_bar.setMinimumHeight(12)
-
-        self.day_value = QLabel()
-        self.completed_value = QLabel()
-        self.skipped_value = QLabel()
-        self.snoozed_value = QLabel()
-        self.rest_value = QLabel()
-        self.rate_value = QLabel()
-        self.focus_value = QLabel()
-
-        form = QFormLayout()
-        form.addRow("当前状态", self.status_label)
-        form.addRow("下一步", self.next_label)
-        form.addRow("日期", self.day_value)
-        form.addRow("已完成休息", self.completed_value)
-        form.addRow("跳过休息", self.skipped_value)
-        form.addRow("稍后提醒", self.snoozed_value)
-        form.addRow("累计休息", self.rest_value)
-        form.addRow("完成率", self.rate_value)
-        form.addRow("最长连续用眼", self.focus_value)
-
-        self.start_button = QPushButton("开始")
-        self.pause_button = QPushButton("暂停")
-        self.break_now_button = QPushButton("立即休息")
-        self.reset_button = QPushButton("重置计时")
-        minimize_button = QPushButton("最小化到任务栏")
-        close_button = QPushButton("隐藏到托盘")
-
-        self.start_button.clicked.connect(self.controller.start_or_resume)
-        self.pause_button.clicked.connect(self.controller.toggle_pause)
-        self.break_now_button.clicked.connect(lambda: self.controller.request_break(manual=True))
-        self.reset_button.clicked.connect(self.controller.reset_work_timer)
-        minimize_button.clicked.connect(self.showMinimized)
-        close_button.clicked.connect(self.close)
-
-        button_layout = QHBoxLayout()
-        button_layout.addWidget(self.start_button)
-        button_layout.addWidget(self.pause_button)
-        button_layout.addWidget(self.break_now_button)
-        button_layout.addWidget(self.reset_button)
-        button_layout.addStretch(1)
-        button_layout.addWidget(minimize_button)
-        button_layout.addWidget(close_button)
-
-        note = QLabel("点击“开始”后自动进入20分钟用眼计时；右上角“-”或底部“最小化到任务栏”会最小化控制面板；“隐藏到托盘”和右上角X只隐藏窗口，计时继续运行。")
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #64748b;")
-
-        layout = QVBoxLayout(self)
-        layout.addWidget(title)
-        layout.addWidget(self.countdown_title)
-        layout.addWidget(self.countdown_value)
-        layout.addWidget(self.countdown_bar)
-        layout.addLayout(form)
-        layout.addWidget(note)
-        layout.addLayout(button_layout)
-
-        self.refresh_timer = QTimer(self)
-        self.refresh_timer.setInterval(1000)
-        self.refresh_timer.timeout.connect(self.refresh)
-        self.refresh_timer.start()
-        self.refresh()
-
-    def refresh(self) -> None:
-        stats = self.controller.stats
-        rest_minutes, rest_seconds = divmod(stats.total_rest_seconds, 60)
-        rate = f"{stats.completion_rate * 100:.0f}%" if stats.completed_breaks + stats.skipped_breaks else "--"
-
-        work_total = self.controller.settings.work_minutes * 60
-        break_total = self.controller.settings.break_seconds
-
-        if self.controller.is_on_break:
-            status = "正在休息"
-            next_step = f"请看向远处，休息倒计时{self.controller.break_remaining}秒。"
-            countdown_title = "休息倒计时"
-            countdown_text = f"{self.controller.break_remaining}s"
-            progress_total = max(1, break_total)
-            progress_value = progress_total - max(0, self.controller.break_remaining)
-            start_text = "休息中"
-            start_enabled = False
-            pause_enabled = False
-            break_enabled = False
-        elif self.controller.is_waiting_break_confirmation:
-            status = "等待开始休息"
-            next_step = "20分钟已到，请点击提醒窗口中的“开始休息”，或在这里点击“开始”。"
-            countdown_title = "本轮用眼倒计时"
-            countdown_text = "00:00"
-            progress_total = max(1, work_total)
-            progress_value = progress_total
-            start_text = f"开始休息{self.controller.settings.break_seconds}秒"
-            start_enabled = True
-            pause_enabled = False
-            break_enabled = False
-        elif not self.controller.is_started:
-            status = "未开始"
-            next_step = f"点击“开始”后进入{self.controller.settings.work_minutes}分钟用眼计时。"
-            countdown_title = "本轮用眼倒计时"
-            countdown_text = format_mmss(work_total)
-            progress_total = max(1, work_total)
-            progress_value = 0
-            start_text = "开始"
-            start_enabled = True
-            pause_enabled = False
-            break_enabled = False
-        elif self.controller.is_paused:
-            status = "已暂停"
-            next_step = f"剩余{format_mmss(self.controller.work_remaining)}，点击“继续”恢复计时。"
-            countdown_title = "本轮用眼倒计时"
-            countdown_text = format_mmss(self.controller.work_remaining)
-            progress_total = max(1, work_total)
-            progress_value = progress_total - max(0, self.controller.work_remaining)
-            start_text = "继续"
-            start_enabled = True
-            pause_enabled = False
-            break_enabled = True
-        else:
-            status = "正在计时"
-            next_step = f"距离下次护眼提醒还有{format_mmss(self.controller.work_remaining)}。"
-            countdown_title = "本轮用眼倒计时"
-            countdown_text = format_mmss(self.controller.work_remaining)
-            progress_total = max(1, work_total)
-            progress_value = progress_total - max(0, self.controller.work_remaining)
-            start_text = "正在计时"
-            start_enabled = False
-            pause_enabled = True
-            break_enabled = True
-
-        self.countdown_title.setText(countdown_title)
-        self.countdown_value.setText(countdown_text)
-        self.countdown_bar.setRange(0, progress_total)
-        self.countdown_bar.setValue(progress_value)
-        self.status_label.setText(status)
-        self.next_label.setText(next_step)
-        self.day_value.setText(stats.day)
-        self.completed_value.setText(f"{stats.completed_breaks}次")
-        self.skipped_value.setText(f"{stats.skipped_breaks}次")
-        self.snoozed_value.setText(f"{stats.snoozed_breaks}次")
-        self.rest_value.setText(f"{rest_minutes}分{rest_seconds}秒")
-        self.rate_value.setText(rate)
-        self.focus_value.setText(f"约{stats.longest_focus_minutes}分钟")
-
-        self.start_button.setText(start_text)
-        self.start_button.setEnabled(start_enabled)
-        self.pause_button.setEnabled(pause_enabled)
-        self.break_now_button.setEnabled(break_enabled)
-
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
-        """Hide the dashboard instead of stopping the background reminder."""
-        event.ignore()
-        self.hide()
-        if self.controller.tray.isVisible():
-            self.controller.tray.showMessage(
-                APP_DISPLAY_NAME,
-                "控制面板已隐藏到托盘，计时会继续运行。",
-                QSystemTrayIcon.MessageIcon.Information,
-                1800,
-            )

@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import signal
 import sys
+from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, QTimer
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QFont, QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
-from .config import load_settings, load_stats, save_settings, save_stats
+from .config import load_settings, save_settings
 from .constants import APP_DISPLAY_NAME, asset_path, format_mmss
+from .dashboard import DashboardDialog
+from .stats import BreakOutcome, StatsRepository
 from .startup import StartupRegistryError, is_startup_enabled, set_startup_enabled
 from .timer_state import ReminderClock
 from .tray_menu import resolve_tray_menu_state
-from .windows import BreakPromptWindow, BreakWindow, DashboardDialog, SettingsDialog
+from .windows import BreakPromptWindow, BreakWindow, SettingsDialog
 
 
 class EyeBreakController(QObject):
@@ -21,7 +24,9 @@ class EyeBreakController(QObject):
         self.app = app
         self.settings = load_settings()
         self.settings.start_on_boot = self._startup_enabled_from_registry(self.settings.start_on_boot)
-        self.stats = load_stats()
+        self.stats_repository = StatsRepository()
+        self._focus_checkpoint: datetime | None = None
+        self._continuous_focus_seconds = 0
         self.is_started = not self.settings.start_paused
         self.is_paused = self.settings.start_paused
         self.is_waiting_break_confirmation = False
@@ -40,6 +45,11 @@ class EyeBreakController(QObject):
         self.break_timer.setInterval(1000)
         self.break_timer.timeout.connect(self._tick_break)
 
+        self.stats_flush_timer = QTimer(self)
+        self.stats_flush_timer.setInterval(30_000)
+        self.stats_flush_timer.timeout.connect(self._flush_stats)
+        self.stats_flush_timer.start()
+
         self.prompt_window = self._make_prompt_window(fullscreen=False)
         self.fullscreen_prompt_window = self._make_prompt_window(fullscreen=True)
         self.popup_window = self._make_break_window(fullscreen=False)
@@ -54,6 +64,7 @@ class EyeBreakController(QObject):
         if self.is_started and not self.is_paused:
             self.work_clock.start()
             self.work_timer.start()
+            self._start_focus_tracking()
         else:
             QTimer.singleShot(300, self.open_dashboard)
         self._refresh_menu()
@@ -180,6 +191,7 @@ class EyeBreakController(QObject):
             self.work_clock.reset(self.settings.work_minutes * 60, start=True)
             self.work_remaining = self.work_clock.remaining_seconds
             self.work_timer.start()
+            self._start_focus_tracking()
             self.tray.showMessage(
                 APP_DISPLAY_NAME,
                 f"已开始{self.settings.work_minutes}分钟用眼计时。",
@@ -190,11 +202,13 @@ class EyeBreakController(QObject):
             self.is_paused = False
             self.work_clock.start()
             self.work_timer.start()
+            self._start_focus_tracking()
         self._refresh_menu()
 
     def _tick_work(self) -> None:
         if self.is_paused or self.is_on_break or self.is_waiting_break_confirmation or not self.is_started:
             return
+        self._checkpoint_focus_tracking()
         self.work_remaining = self.work_clock.update()
         if self.work_remaining <= 0:
             self.request_break()
@@ -212,21 +226,38 @@ class EyeBreakController(QObject):
         self.popup_window.update_countdown(self.break_remaining)
         self.fullscreen_window.update_countdown(self.break_remaining)
 
-    def _record_focus_length(self) -> None:
-        focus_minutes = round(self.work_clock.elapsed_seconds / 60)
-        if focus_minutes > self.stats.longest_focus_minutes:
-            self.stats.longest_focus_minutes = focus_minutes
-            save_stats(self.stats)
+    def _start_focus_tracking(self, *, now: datetime | None = None) -> None:
+        if self._focus_checkpoint is None:
+            self._focus_checkpoint = now or datetime.now()
+
+    def _checkpoint_focus_tracking(self, *, now: datetime | None = None) -> int:
+        if self._focus_checkpoint is None:
+            return 0
+        checkpoint = now or datetime.now()
+        recorded = self.stats_repository.record_focus_interval(self._focus_checkpoint, checkpoint)
+        self._continuous_focus_seconds += recorded
+        self._focus_checkpoint = checkpoint
+        return recorded
+
+    def _stop_focus_tracking(self, *, now: datetime | None = None) -> int:
+        recorded = self._checkpoint_focus_tracking(now=now)
+        self._focus_checkpoint = None
+        return recorded
+
+    def _flush_stats(self) -> None:
+        self._checkpoint_focus_tracking()
+        self.stats_repository.flush()
 
     def request_break(self, *, manual: bool = False) -> None:
         if self.is_on_break or self.is_waiting_break_confirmation:
             return
+        self._stop_focus_tracking()
         self.work_timer.stop()
         self.work_remaining = self.work_clock.pause()
         self.is_started = True
         self.is_paused = False
         self.is_waiting_break_confirmation = True
-        self._record_focus_length()
+        self.stats_repository.flush()
 
         if self.settings.enable_sound:
             QApplication.beep()
@@ -286,9 +317,13 @@ class EyeBreakController(QObject):
         self.break_clock.pause()
         self._hide_break_windows()
         self.is_on_break = False
-        self.stats.completed_breaks += 1
-        self.stats.total_rest_seconds += elapsed_rest_seconds
-        save_stats(self.stats)
+        self.stats_repository.record_outcome(
+            BreakOutcome.COMPLETED,
+            rest_seconds=elapsed_rest_seconds,
+            continuous_focus_seconds=self._continuous_focus_seconds,
+        )
+        self._continuous_focus_seconds = 0
+        self.stats_repository.flush()
 
         start_next = self._show_break_completed_prompt()
         self.reset_work_timer(start=start_next)
@@ -333,8 +368,12 @@ class EyeBreakController(QObject):
         self._hide_break_windows()
         self.is_on_break = False
         self.is_waiting_break_confirmation = False
-        self.stats.skipped_breaks += 1
-        save_stats(self.stats)
+        self.stats_repository.record_outcome(
+            BreakOutcome.SKIPPED,
+            continuous_focus_seconds=self._continuous_focus_seconds,
+        )
+        self._continuous_focus_seconds = 0
+        self.stats_repository.flush()
         self.reset_work_timer(start=True)
         self.is_started = True
         self.is_paused = False
@@ -349,13 +388,14 @@ class EyeBreakController(QObject):
         self._hide_break_windows()
         self.is_on_break = False
         self.is_waiting_break_confirmation = False
-        self.stats.snoozed_breaks += 1
-        save_stats(self.stats)
+        self.stats_repository.record_outcome(BreakOutcome.SNOOZED)
+        self.stats_repository.flush()
         self.work_clock.reset(max(1, minutes * 60), start=True)
         self.work_remaining = self.work_clock.remaining_seconds
         self.is_started = True
         self.is_paused = False
         self.work_timer.start()
+        self._start_focus_tracking()
         self._refresh_menu()
 
     def _hide_prompt_windows(self) -> None:
@@ -367,6 +407,7 @@ class EyeBreakController(QObject):
         self.fullscreen_window.hide()
 
     def reset_work_timer(self, start: bool = True) -> None:
+        self._stop_focus_tracking()
         self.work_clock.reset(self.settings.work_minutes * 60, start=start)
         self.work_remaining = self.work_clock.remaining_seconds
         self.tray.setToolTip(self._tooltip())
@@ -374,6 +415,7 @@ class EyeBreakController(QObject):
             self.is_started = True
             self.is_paused = False
             self.work_timer.start()
+            self._start_focus_tracking()
         else:
             self.work_timer.stop()
         self._refresh_menu()
@@ -386,11 +428,13 @@ class EyeBreakController(QObject):
             return
         self.is_paused = not self.is_paused
         if self.is_paused:
+            self._stop_focus_tracking()
             self.work_remaining = self.work_clock.pause()
             self.work_timer.stop()
         else:
             self.work_clock.start()
             self.work_timer.start()
+            self._start_focus_tracking()
         self._refresh_menu()
 
     def open_settings(self) -> None:
@@ -444,7 +488,6 @@ class EyeBreakController(QObject):
         self.fullscreen_window = self._make_break_window(fullscreen=True)
 
     def open_dashboard(self) -> None:
-        self.stats = load_stats()
         if self.dashboard_dialog is None:
             self.dashboard_dialog = DashboardDialog(self)
             self.dashboard_dialog.finished.connect(lambda *_args: setattr(self, "dashboard_dialog", None))
@@ -466,6 +509,9 @@ class EyeBreakController(QObject):
         )
 
     def quit(self) -> None:
+        self._stop_focus_tracking()
+        self.stats_repository.flush(force=True)
+        self.stats_flush_timer.stop()
         self.break_timer.stop()
         self.work_timer.stop()
         self._hide_prompt_windows()
@@ -478,6 +524,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_DISPLAY_NAME)
     app.setApplicationDisplayName(APP_DISPLAY_NAME)
+    app.setFont(QFont("Microsoft YaHei UI", 9))
     app.setWindowIcon(QIcon(asset_path("assets/icon.svg")))
     app.setQuitOnLastWindowClosed(False)
 
