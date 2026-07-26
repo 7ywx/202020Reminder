@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Any
+
+from .storage import atomic_write_json, load_json_object
 
 APP_NAME = "202020Reminder"
 APP_PACKAGE = "twenty_twenty_twenty_reminder"
-CONFIG_VERSION = 3
+CONFIG_VERSION = 4
 SNOOZE_MINUTES_MIN = 1
 SNOOZE_MINUTES_MAX = 10
+IDLE_MINUTES_MIN = 1
+IDLE_MINUTES_MAX = 60
 
 
 def app_data_dir() -> Path:
@@ -47,6 +49,12 @@ class Settings:
     start_paused: bool = True
     start_on_boot: bool = False
     snooze_minutes: int = 1
+    auto_pause_idle: bool = True
+    idle_minutes: int = 5
+    auto_resume_idle: bool = True
+    defer_in_fullscreen: bool = True
+    theme: str = "system"
+    language: str = "zh_CN"
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Settings":
@@ -59,18 +67,31 @@ class Settings:
         cleaned["work_minutes"] = _clamp_int(cleaned["work_minutes"], 1, 180, 20)
         cleaned["break_seconds"] = _clamp_int(cleaned["break_seconds"], 5, 600, 20)
         cleaned["distance_text"] = str(cleaned["distance_text"] or defaults["distance_text"]).strip()
-        cleaned["enable_sound"] = bool(cleaned["enable_sound"])
-        cleaned["enable_notifications"] = bool(cleaned["enable_notifications"])
-        cleaned["enable_popup"] = bool(cleaned["enable_popup"])
-        cleaned["enable_fullscreen"] = bool(cleaned["enable_fullscreen"])
-        cleaned["always_on_top"] = bool(cleaned["always_on_top"])
-        cleaned["start_paused"] = bool(cleaned["start_paused"])
-        cleaned["start_on_boot"] = bool(cleaned["start_on_boot"])
+        cleaned["enable_sound"] = _coerce_bool(cleaned["enable_sound"], defaults["enable_sound"])
+        cleaned["enable_notifications"] = _coerce_bool(
+            cleaned["enable_notifications"], defaults["enable_notifications"]
+        )
+        cleaned["enable_popup"] = _coerce_bool(cleaned["enable_popup"], defaults["enable_popup"])
+        cleaned["enable_fullscreen"] = _coerce_bool(cleaned["enable_fullscreen"], defaults["enable_fullscreen"])
+        cleaned["always_on_top"] = _coerce_bool(cleaned["always_on_top"], defaults["always_on_top"])
+        cleaned["start_paused"] = _coerce_bool(cleaned["start_paused"], defaults["start_paused"])
+        cleaned["start_on_boot"] = _coerce_bool(cleaned["start_on_boot"], defaults["start_on_boot"])
+        cleaned["auto_pause_idle"] = _coerce_bool(cleaned["auto_pause_idle"], defaults["auto_pause_idle"])
+        cleaned["auto_resume_idle"] = _coerce_bool(cleaned["auto_resume_idle"], defaults["auto_resume_idle"])
+        cleaned["defer_in_fullscreen"] = _coerce_bool(cleaned["defer_in_fullscreen"], defaults["defer_in_fullscreen"])
+        cleaned["theme"] = cleaned["theme"] if cleaned["theme"] in {"system", "light", "dark"} else "system"
+        cleaned["language"] = cleaned["language"] if cleaned["language"] in {"zh_CN", "en"} else "zh_CN"
         cleaned["snooze_minutes"] = _clamp_int(
             cleaned["snooze_minutes"],
             SNOOZE_MINUTES_MIN,
             SNOOZE_MINUTES_MAX,
             SNOOZE_MINUTES_MIN,
+        )
+        cleaned["idle_minutes"] = _clamp_int(
+            cleaned["idle_minutes"],
+            IDLE_MINUTES_MIN,
+            IDLE_MINUTES_MAX,
+            defaults["idle_minutes"],
         )
 
         # Avoid a silent reminder when the user accidentally disables all visual modes.
@@ -88,17 +109,22 @@ def _clamp_int(value: Any, low: int, high: int, fallback: int) -> int:
     return min(max(number, low), high)
 
 
+def _coerce_bool(value: Any, fallback: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value in (0, 1):
+        return bool(value)
+    return fallback
+
+
 def load_settings() -> Settings:
     path = config_file()
     if not path.exists():
         return Settings()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            return Settings()
-        return Settings.from_dict(data)
-    except (OSError, json.JSONDecodeError):
+    data = load_json_object(path)
+    if data is None:
         return Settings()
+    return Settings.from_dict(data)
 
 
 def save_settings(settings: Settings) -> None:
@@ -106,10 +132,4 @@ def save_settings(settings: Settings) -> None:
 
 
 def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(data, ensure_ascii=False, indent=2)
-    with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as temp_file:
-        temp_file.write(payload)
-        temp_file.write("\n")
-        temp_path = Path(temp_file.name)
-    temp_path.replace(path)
+    atomic_write_json(path, data)

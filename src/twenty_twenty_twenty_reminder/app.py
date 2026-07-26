@@ -3,16 +3,23 @@ from __future__ import annotations
 import signal
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtGui import QAction, QFont, QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
 
 from .config import load_settings, save_settings
 from .constants import APP_DISPLAY_NAME, asset_path, format_mmss
 from .dashboard import DashboardDialog
+from .diagnostics import export_diagnostics
+from .flow import FlowEvent, FlowState, can_transition, transition
+from .i18n import text
+from .single_instance import SingleInstanceGuard
 from .stats import BreakOutcome, StatsRepository
 from .startup import StartupRegistryError, is_startup_enabled, set_startup_enabled
+from .system_activity import ActivitySnapshot, SystemActivityMonitor
+from .theme import apply_app_theme
 from .timer_state import ReminderClock
 from .tray_menu import resolve_tray_menu_state
 from .windows import BreakPromptWindow, BreakWindow, SettingsDialog
@@ -23,14 +30,17 @@ class EyeBreakController(QObject):
         super().__init__()
         self.app = app
         self.settings = load_settings()
+        apply_app_theme(self.app, self.settings.theme)
         self.settings.start_on_boot = self._startup_enabled_from_registry(self.settings.start_on_boot)
         self.stats_repository = StatsRepository()
         self._focus_checkpoint: datetime | None = None
         self._continuous_focus_seconds = 0
-        self.is_started = not self.settings.start_paused
-        self.is_paused = self.settings.start_paused
-        self.is_waiting_break_confirmation = False
-        self.is_on_break = False
+        self.flow_state = FlowState.NOT_STARTED if self.settings.start_paused else FlowState.FOCUSING
+        self._is_shutting_down = False
+        self._auto_pause_reason: str | None = None
+        self._scheduled_pause_minutes: int | None = None
+        self._foreground_fullscreen = False
+        self._break_deferred_for_fullscreen = False
         self.work_clock = ReminderClock(self.settings.work_minutes * 60)
         self.break_clock = ReminderClock(self.settings.break_seconds)
         self.work_remaining = self.work_clock.remaining_seconds
@@ -50,10 +60,22 @@ class EyeBreakController(QObject):
         self.stats_flush_timer.timeout.connect(self._flush_stats)
         self.stats_flush_timer.start()
 
+        self.scheduled_resume_timer = QTimer(self)
+        self.scheduled_resume_timer.setSingleShot(True)
+        self.scheduled_resume_timer.timeout.connect(self._resume_scheduled_pause)
+
+        self.activity_monitor = SystemActivityMonitor(self)
+        self.activity_monitor.activity_changed.connect(self._on_system_activity)
+        try:
+            self.app.styleHints().colorSchemeChanged.connect(self._refresh_system_theme)
+        except AttributeError:
+            pass
+
         self.prompt_window = self._make_prompt_window(fullscreen=False)
-        self.fullscreen_prompt_window = self._make_prompt_window(fullscreen=True)
         self.popup_window = self._make_break_window(fullscreen=False)
-        self.fullscreen_window = self._make_break_window(fullscreen=True)
+        self.fullscreen_prompt_windows: list[BreakPromptWindow] = []
+        self.fullscreen_windows: list[BreakWindow] = []
+        self._recreate_fullscreen_windows()
 
         self.tray = QSystemTrayIcon(self._app_icon(), self.app)
         self.tray.setToolTip(self._tooltip())
@@ -67,6 +89,7 @@ class EyeBreakController(QObject):
             self._start_focus_tracking()
         else:
             QTimer.singleShot(300, self.open_dashboard)
+        self.activity_monitor.start()
         self._refresh_menu()
 
     def _make_prompt_window(self, *, fullscreen: bool) -> BreakPromptWindow:
@@ -90,46 +113,64 @@ class EyeBreakController(QObject):
 
     def _build_menu(self) -> QMenu:
         self.menu = QMenu()
-        self.countdown_action = QAction("倒计时：--:--")
+        self.countdown_action = QAction(self._t("countdown_placeholder"))
         self.countdown_action.setEnabled(False)
 
-        self.start_action = QAction("开始")
+        self.start_action = QAction(self._t("start"))
         self.start_action.triggered.connect(self.start_or_resume)
 
-        self.pause_action = QAction("暂停")
+        self.pause_action = QAction(self._t("pause"))
         self.pause_action.triggered.connect(self.toggle_pause)
 
-        self.start_break_action = QAction("立即休息")
+        self.pause_for_menu = QMenu(self._t("pause_for"), self.menu)
+        for minutes, label_key in ((30, "pause_30"), (60, "pause_60"), (120, "pause_120")):
+            action = self.pause_for_menu.addAction(self._t(label_key))
+            action.triggered.connect(lambda _checked=False, value=minutes: self.pause_for(value))
+
+        self.start_break_action = QAction(self._t("break_now"))
         self.start_break_action.triggered.connect(lambda: self.request_break(manual=True))
 
-        self.reset_action = QAction("重置计时")
-        self.reset_action.triggered.connect(self.reset_work_timer)
+        self.reset_action = QAction(self._t("reset_timer"))
+        self.reset_action.triggered.connect(lambda: self.reset_work_timer(start=True))
 
-        self.dashboard_action = QAction("控制面板/今日统计")
+        self.dashboard_action = QAction(self._t("dashboard"))
         self.dashboard_action.triggered.connect(self.open_dashboard)
 
-        self.settings_action = QAction("设置")
+        self.settings_action = QAction(self._t("settings"))
         self.settings_action.triggered.connect(self.open_settings)
 
-        self.about_action = QAction("关于")
+        self.about_action = QAction(self._t("about"))
         self.about_action.triggered.connect(self.show_about)
 
-        self.quit_action = QAction("退出")
+        self.diagnostics_action = QAction(self._t("diagnostics"))
+        self.diagnostics_action.triggered.connect(self.export_diagnostics)
+
+        self.quit_action = QAction(self._t("quit"))
         self.quit_action.triggered.connect(self.quit)
 
         self.menu.addAction(self.countdown_action)
         self.menu.addSeparator()
         self.menu.addAction(self.start_action)
         self.menu.addAction(self.pause_action)
+        self.menu.addMenu(self.pause_for_menu)
         self.menu.addAction(self.start_break_action)
         self.menu.addAction(self.reset_action)
         self.menu.addSeparator()
         self.menu.addAction(self.dashboard_action)
         self.menu.addAction(self.settings_action)
+        self.menu.addAction(self.diagnostics_action)
         self.menu.addAction(self.about_action)
         self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
         return self.menu
+
+    def _t(self, key: str, **values: object) -> str:
+        return text(key, self.settings.language, **values)
+
+    def _recreate_menu(self) -> None:
+        old_menu = self.menu
+        self.tray.setContextMenu(self._build_menu())
+        old_menu.deleteLater()
 
     def _refresh_menu(self) -> None:
         self.countdown_action.setText(self._countdown_menu_text())
@@ -139,36 +180,57 @@ class EyeBreakController(QObject):
             is_started=self.is_started,
             is_paused=self.is_paused,
             is_on_break=self.is_on_break,
+            language=self.settings.language,
         )
         self.start_action.setText(menu_state.start_text)
         self.start_action.setEnabled(menu_state.start_enabled)
         self.pause_action.setText(menu_state.pause_text)
         self.pause_action.setEnabled(menu_state.pause_enabled)
+        self.pause_for_menu.setEnabled(self.flow_state is FlowState.FOCUSING)
         self.start_break_action.setEnabled(menu_state.break_enabled)
         self.reset_action.setEnabled(menu_state.reset_enabled)
         self.tray.setToolTip(self._tooltip())
         if self.dashboard_dialog is not None:
             self.dashboard_dialog.refresh()
 
+    @property
+    def is_started(self) -> bool:
+        return self.flow_state is not FlowState.NOT_STARTED
+
+    @property
+    def is_paused(self) -> bool:
+        return self.flow_state is FlowState.PAUSED
+
+    @property
+    def is_waiting_break_confirmation(self) -> bool:
+        return self.flow_state is FlowState.WAITING_BREAK_CONFIRMATION
+
+    @property
+    def is_on_break(self) -> bool:
+        return self.flow_state is FlowState.RESTING
+
+    def _transition(self, event: FlowEvent) -> None:
+        self.flow_state = transition(self.flow_state, event)
+
     def _countdown_menu_text(self) -> str:
         if self.is_on_break:
-            return f"休息倒计时：{self.break_remaining}s"
+            return self._t("break_countdown", seconds=self.break_remaining)
         if self.is_waiting_break_confirmation:
-            return "用眼倒计时：00:00，请开始休息"
+            return self._t("focus_due")
         if not self.is_started:
-            return f"用眼倒计时：{format_mmss(self.settings.work_minutes * 60)}"
-        return f"用眼倒计时：{format_mmss(self.work_remaining)}"
+            return self._t("focus_countdown", time=format_mmss(self.settings.work_minutes * 60))
+        return self._t("focus_countdown", time=format_mmss(self.work_remaining))
 
     def _tooltip(self) -> str:
         if self.is_on_break:
-            return f"{APP_DISPLAY_NAME}: 正在休息，还剩{self.break_remaining}秒"
+            return self._t("tip_resting", app=APP_DISPLAY_NAME, seconds=self.break_remaining)
         if self.is_waiting_break_confirmation:
-            return f"{APP_DISPLAY_NAME}: 20分钟已到，请开始休息"
+            return self._t("tip_due", app=APP_DISPLAY_NAME)
         if not self.is_started:
-            return f"{APP_DISPLAY_NAME}: 未开始，点击开始进入20分钟计时"
+            return self._t("tip_not_started", app=APP_DISPLAY_NAME)
         if self.is_paused:
-            return f"{APP_DISPLAY_NAME}: 已暂停，剩余{format_mmss(self.work_remaining)}"
-        return f"{APP_DISPLAY_NAME}: 距离下次休息还有{format_mmss(self.work_remaining)}"
+            return self._t("tip_paused", app=APP_DISPLAY_NAME, time=format_mmss(self.work_remaining))
+        return self._t("tip_running", app=APP_DISPLAY_NAME, time=format_mmss(self.work_remaining))
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -186,20 +248,22 @@ class EyeBreakController(QObject):
             self.begin_break_countdown()
             return
         if not self.is_started:
-            self.is_started = True
-            self.is_paused = False
+            self._transition(FlowEvent.START)
             self.work_clock.reset(self.settings.work_minutes * 60, start=True)
             self.work_remaining = self.work_clock.remaining_seconds
             self.work_timer.start()
             self._start_focus_tracking()
             self.tray.showMessage(
                 APP_DISPLAY_NAME,
-                f"已开始{self.settings.work_minutes}分钟用眼计时。",
+                self._t("started_notice", minutes=self.settings.work_minutes),
                 QSystemTrayIcon.MessageIcon.Information,
                 2500,
             )
         elif self.is_paused:
-            self.is_paused = False
+            self.scheduled_resume_timer.stop()
+            self._scheduled_pause_minutes = None
+            self._auto_pause_reason = None
+            self._transition(FlowEvent.START)
             self.work_clock.start()
             self.work_timer.start()
             self._start_focus_tracking()
@@ -211,6 +275,9 @@ class EyeBreakController(QObject):
         self._checkpoint_focus_tracking()
         self.work_remaining = self.work_clock.update()
         if self.work_remaining <= 0:
+            if self.settings.defer_in_fullscreen and self._foreground_fullscreen:
+                self._defer_break_for_fullscreen()
+                return
             self.request_break()
             return
         self._refresh_menu()
@@ -224,7 +291,8 @@ class EyeBreakController(QObject):
 
     def _update_break_windows(self) -> None:
         self.popup_window.update_countdown(self.break_remaining)
-        self.fullscreen_window.update_countdown(self.break_remaining)
+        for window in self.fullscreen_windows:
+            window.update_countdown(self.break_remaining)
 
     def _start_focus_tracking(self, *, now: datetime | None = None) -> None:
         if self._focus_checkpoint is None:
@@ -254,18 +322,18 @@ class EyeBreakController(QObject):
         self._stop_focus_tracking()
         self.work_timer.stop()
         self.work_remaining = self.work_clock.pause()
-        self.is_started = True
-        self.is_paused = False
-        self.is_waiting_break_confirmation = True
+        self._transition(FlowEvent.REQUEST_BREAK)
+        self._break_deferred_for_fullscreen = False
         self.stats_repository.flush()
 
         if self.settings.enable_sound:
             QApplication.beep()
         if self.settings.enable_notifications:
-            title = "202020Reminder提醒"
-            message = (
-                f"{'手动休息：' if manual else '20分钟到了：'}"
-                f"请看向{self.settings.distance_text}，点击开始后休息{self.settings.break_seconds}秒。"
+            title = self._t("reminder_title")
+            message = self._t(
+                "manual_break_message" if manual else "due_break_message",
+                distance=self.settings.distance_text,
+                seconds=self.settings.break_seconds,
             )
             self.tray.showMessage(title, message, QSystemTrayIcon.MessageIcon.Information, 6000)
 
@@ -274,7 +342,9 @@ class EyeBreakController(QObject):
 
     def _show_prompt_window(self) -> None:
         if self.settings.enable_fullscreen:
-            self.fullscreen_prompt_window.open_prompt()
+            self._recreate_fullscreen_windows()
+            for screen, window in zip(self.app.screens(), self.fullscreen_prompt_windows, strict=False):
+                window.open_prompt(screen)
         elif self.settings.enable_popup:
             self.prompt_window.open_prompt()
 
@@ -282,8 +352,7 @@ class EyeBreakController(QObject):
         if self.is_on_break:
             return
         self._hide_prompt_windows()
-        self.is_waiting_break_confirmation = False
-        self.is_on_break = True
+        self._transition(FlowEvent.BEGIN_BREAK)
         self.break_clock.reset(self.settings.break_seconds, start=True)
         self.break_remaining = self.break_clock.remaining_seconds
 
@@ -292,7 +361,11 @@ class EyeBreakController(QObject):
         if self.settings.enable_notifications:
             self.tray.showMessage(
                 APP_DISPLAY_NAME,
-                f"休息开始：请看向{self.settings.distance_text}，保持{self.settings.break_seconds}秒。",
+                self._t(
+                    "break_started",
+                    distance=self.settings.distance_text,
+                    seconds=self.settings.break_seconds,
+                ),
                 QSystemTrayIcon.MessageIcon.Information,
                 3500,
             )
@@ -302,7 +375,9 @@ class EyeBreakController(QObject):
 
     def _show_break_window(self) -> None:
         if self.settings.enable_fullscreen:
-            self.fullscreen_window.start(self.settings.break_seconds)
+            self._recreate_fullscreen_windows()
+            for screen, window in zip(self.app.screens(), self.fullscreen_windows, strict=False):
+                window.start(self.settings.break_seconds, screen)
         elif self.settings.enable_popup:
             self.popup_window.start(self.settings.break_seconds)
 
@@ -316,7 +391,6 @@ class EyeBreakController(QObject):
         self.break_timer.stop()
         self.break_clock.pause()
         self._hide_break_windows()
-        self.is_on_break = False
         self.stats_repository.record_outcome(
             BreakOutcome.COMPLETED,
             rest_seconds=elapsed_rest_seconds,
@@ -326,36 +400,34 @@ class EyeBreakController(QObject):
         self.stats_repository.flush()
 
         start_next = self._show_break_completed_prompt()
+        self._transition(FlowEvent.COMPLETE_AND_CONTINUE if start_next else FlowEvent.COMPLETE_AND_PAUSE)
         self.reset_work_timer(start=start_next)
         if start_next:
-            self.is_started = True
-            self.is_paused = False
             self.work_timer.start()
         else:
-            self.is_started = True
-            self.is_paused = True
             self.work_timer.stop()
         self._refresh_menu()
 
     def _show_break_completed_prompt(self) -> bool:
+        completed_today = self.stats_repository.day(datetime.now().date()).completed_breaks
         if self.settings.enable_sound:
             QApplication.beep()
         if self.settings.enable_notifications:
             self.tray.showMessage(
                 APP_DISPLAY_NAME,
-                "20秒休息完成，可以开始下一轮用眼计时。",
+                self._t("completion_notice", count=completed_today),
                 QSystemTrayIcon.MessageIcon.Information,
                 4000,
             )
 
         box = QMessageBox()
-        box.setWindowTitle("休息完成")
-        box.setText("20秒休息完成。")
-        box.setInformativeText(f"点击“开始下一轮”后，将重新进入{self.settings.work_minutes}分钟用眼计时。")
+        box.setWindowTitle(self._t("completion_title"))
+        box.setText(self._t("completion_heading"))
+        box.setInformativeText(self._t("completion_detail", count=completed_today, minutes=self.settings.work_minutes))
         box.setIcon(QMessageBox.Icon.Information)
         box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-        start_button = box.addButton("开始下一轮", QMessageBox.ButtonRole.AcceptRole)
-        pause_button = box.addButton("先暂停", QMessageBox.ButtonRole.RejectRole)
+        start_button = box.addButton(self._t("next_round"), QMessageBox.ButtonRole.AcceptRole)
+        pause_button = box.addButton(self._t("stay_paused"), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(start_button)
         box.exec()
         return box.clickedButton() != pause_button
@@ -366,8 +438,8 @@ class EyeBreakController(QObject):
         self.break_timer.stop()
         self._hide_prompt_windows()
         self._hide_break_windows()
-        self.is_on_break = False
-        self.is_waiting_break_confirmation = False
+        self._transition(FlowEvent.SKIP_BREAK)
+        self._break_deferred_for_fullscreen = False
         self.stats_repository.record_outcome(
             BreakOutcome.SKIPPED,
             continuous_focus_seconds=self._continuous_focus_seconds,
@@ -375,8 +447,6 @@ class EyeBreakController(QObject):
         self._continuous_focus_seconds = 0
         self.stats_repository.flush()
         self.reset_work_timer(start=True)
-        self.is_started = True
-        self.is_paused = False
         self.work_timer.start()
         self._refresh_menu()
 
@@ -386,34 +456,38 @@ class EyeBreakController(QObject):
         self.break_timer.stop()
         self._hide_prompt_windows()
         self._hide_break_windows()
-        self.is_on_break = False
-        self.is_waiting_break_confirmation = False
+        self._transition(FlowEvent.SNOOZE)
+        self._break_deferred_for_fullscreen = False
         self.stats_repository.record_outcome(BreakOutcome.SNOOZED)
         self.stats_repository.flush()
         self.work_clock.reset(max(1, minutes * 60), start=True)
         self.work_remaining = self.work_clock.remaining_seconds
-        self.is_started = True
-        self.is_paused = False
         self.work_timer.start()
         self._start_focus_tracking()
         self._refresh_menu()
 
     def _hide_prompt_windows(self) -> None:
         self.prompt_window.hide()
-        self.fullscreen_prompt_window.hide()
+        for window in self.fullscreen_prompt_windows:
+            window.hide()
 
     def _hide_break_windows(self) -> None:
         self.popup_window.hide()
-        self.fullscreen_window.hide()
+        for window in self.fullscreen_windows:
+            window.hide()
 
-    def reset_work_timer(self, start: bool = True) -> None:
+    def reset_work_timer(self, *, start: bool = True) -> None:
+        if self.is_on_break or self.is_waiting_break_confirmation:
+            return
         self._stop_focus_tracking()
+        self._break_deferred_for_fullscreen = False
         self.work_clock.reset(self.settings.work_minutes * 60, start=start)
         self.work_remaining = self.work_clock.remaining_seconds
         self.tray.setToolTip(self._tooltip())
+        event = FlowEvent.RESET_AND_START if start else FlowEvent.RESET_AND_PAUSE
+        if can_transition(self.flow_state, event):
+            self._transition(event)
         if start:
-            self.is_started = True
-            self.is_paused = False
             self.work_timer.start()
             self._start_focus_tracking()
         else:
@@ -426,15 +500,115 @@ class EyeBreakController(QObject):
         if not self.is_started:
             self.start_or_resume()
             return
-        self.is_paused = not self.is_paused
         if self.is_paused:
-            self._stop_focus_tracking()
-            self.work_remaining = self.work_clock.pause()
-            self.work_timer.stop()
-        else:
+            self.scheduled_resume_timer.stop()
+            self._scheduled_pause_minutes = None
+            self._auto_pause_reason = None
+            self._transition(FlowEvent.START)
             self.work_clock.start()
             self.work_timer.start()
             self._start_focus_tracking()
+        else:
+            self.scheduled_resume_timer.stop()
+            self._scheduled_pause_minutes = None
+            self._auto_pause_reason = None
+            self._transition(FlowEvent.PAUSE)
+            self._stop_focus_tracking()
+            self.work_remaining = self.work_clock.pause()
+            self.work_timer.stop()
+        self._refresh_menu()
+
+    def pause_for(self, minutes: int) -> None:
+        if self.flow_state is not FlowState.FOCUSING:
+            return
+        bounded_minutes = min(max(int(minutes), 1), 24 * 60)
+        self._transition(FlowEvent.PAUSE)
+        self._stop_focus_tracking()
+        self.work_remaining = self.work_clock.pause()
+        self.work_timer.stop()
+        self._auto_pause_reason = None
+        self._scheduled_pause_minutes = bounded_minutes
+        self.scheduled_resume_timer.start(bounded_minutes * 60 * 1000)
+        self.tray.showMessage(
+            APP_DISPLAY_NAME,
+            self._t("timed_paused", minutes=bounded_minutes),
+            QSystemTrayIcon.MessageIcon.Information,
+            3000,
+        )
+        self._refresh_menu()
+
+    def _resume_scheduled_pause(self) -> None:
+        if self.flow_state is not FlowState.PAUSED or self._scheduled_pause_minutes is None:
+            return
+        self._scheduled_pause_minutes = None
+        self.start_or_resume()
+        self.tray.showMessage(
+            APP_DISPLAY_NAME,
+            self._t("timed_resumed"),
+            QSystemTrayIcon.MessageIcon.Information,
+            3000,
+        )
+
+    def _auto_pause(self, reason: str) -> None:
+        if self.flow_state is not FlowState.FOCUSING:
+            return
+        self._transition(FlowEvent.PAUSE)
+        self._stop_focus_tracking()
+        self.work_remaining = self.work_clock.pause()
+        self.work_timer.stop()
+        self._auto_pause_reason = reason
+        self._refresh_menu()
+
+    def _on_system_activity(self, snapshot: ActivitySnapshot) -> None:
+        was_fullscreen = self._foreground_fullscreen
+        self._foreground_fullscreen = snapshot.foreground_fullscreen
+
+        if snapshot.resumed_from_sleep and self.flow_state is FlowState.FOCUSING:
+            self._auto_pause("reason_sleep")
+            return
+
+        idle_threshold = self.settings.idle_minutes * 60
+        inactive = self.settings.auto_pause_idle and (
+            snapshot.session_locked or snapshot.idle_seconds >= idle_threshold
+        )
+        if inactive and self.flow_state is FlowState.FOCUSING:
+            self._auto_pause("reason_locked" if snapshot.session_locked else "reason_idle")
+        elif (
+            not inactive
+            and self.flow_state is FlowState.PAUSED
+            and self._auto_pause_reason is not None
+            and self.settings.auto_resume_idle
+        ):
+            reason = self._auto_pause_reason
+            self._auto_pause_reason = None
+            self.start_or_resume()
+            self.tray.showMessage(
+                APP_DISPLAY_NAME,
+                self._t("auto_resumed", reason=self._t(reason)),
+                QSystemTrayIcon.MessageIcon.Information,
+                2500,
+            )
+
+        if (
+            was_fullscreen
+            and not snapshot.foreground_fullscreen
+            and self._break_deferred_for_fullscreen
+            and self.flow_state is FlowState.FOCUSING
+        ):
+            self._break_deferred_for_fullscreen = False
+            self.request_break()
+
+    def _defer_break_for_fullscreen(self) -> None:
+        self._break_deferred_for_fullscreen = True
+        defer_seconds = max(60, self.settings.snooze_minutes * 60)
+        self.work_clock.reset(defer_seconds, start=True)
+        self.work_remaining = self.work_clock.remaining_seconds
+        self.tray.showMessage(
+            APP_DISPLAY_NAME,
+            self._t("fullscreen_deferred"),
+            QSystemTrayIcon.MessageIcon.Information,
+            3500,
+        )
         self._refresh_menu()
 
     def open_settings(self) -> None:
@@ -442,25 +616,50 @@ class EyeBreakController(QObject):
         dialog = SettingsDialog(self.settings)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             next_settings = dialog.to_settings()
+            language_changed = next_settings.language != self.settings.language
             startup_error = self._sync_startup_setting(next_settings.start_on_boot)
             if startup_error is not None:
                 next_settings.start_on_boot = self.settings.start_on_boot
             self.settings = next_settings
+            apply_app_theme(self.app, self.settings.theme)
+            self._recreate_menu()
+            if self._auto_pause_reason is not None and not self.settings.auto_pause_idle:
+                self._auto_pause_reason = None
+                self.start_or_resume()
             save_settings(self.settings)
             self._recreate_windows()
+            if self.dashboard_dialog is not None and language_changed:
+                self.dashboard_dialog.hide()
+                self.dashboard_dialog.deleteLater()
+                self.dashboard_dialog = None
+            elif self.dashboard_dialog is not None:
+                self.dashboard_dialog.apply_theme()
             if not self.is_on_break and not self.is_waiting_break_confirmation:
                 self.reset_work_timer(start=self.is_started and not self.is_paused)
             self._refresh_menu()
             if startup_error is None:
-                self.tray.showMessage("202020Reminder", "设置已保存。", QSystemTrayIcon.MessageIcon.Information, 2500)
+                self.tray.showMessage(
+                    APP_DISPLAY_NAME,
+                    self._t("saved"),
+                    QSystemTrayIcon.MessageIcon.Information,
+                    2500,
+                )
             else:
-                QMessageBox.warning(None, "开机自启动设置失败", str(startup_error))
+                QMessageBox.warning(None, self._t("startup_failed_title"), str(startup_error))
                 self.tray.showMessage(
                     "202020Reminder",
-                    "设置已保存，但开机自启动同步失败。",
+                    self._t("saved_startup_failed"),
                     QSystemTrayIcon.MessageIcon.Warning,
                     3500,
                 )
+
+    def _refresh_system_theme(self) -> None:
+        if self.settings.theme != "system":
+            return
+        apply_app_theme(self.app, self.settings.theme)
+        self._recreate_windows()
+        if self.dashboard_dialog is not None:
+            self.dashboard_dialog.apply_theme()
 
     def _startup_enabled_from_registry(self, fallback: bool) -> bool:
         try:
@@ -479,13 +678,19 @@ class EyeBreakController(QObject):
         self._hide_prompt_windows()
         self._hide_break_windows()
         self.prompt_window.deleteLater()
-        self.fullscreen_prompt_window.deleteLater()
         self.popup_window.deleteLater()
-        self.fullscreen_window.deleteLater()
         self.prompt_window = self._make_prompt_window(fullscreen=False)
-        self.fullscreen_prompt_window = self._make_prompt_window(fullscreen=True)
         self.popup_window = self._make_break_window(fullscreen=False)
-        self.fullscreen_window = self._make_break_window(fullscreen=True)
+        self._recreate_fullscreen_windows()
+
+    def _recreate_fullscreen_windows(self) -> None:
+        for window in (*self.fullscreen_prompt_windows, *self.fullscreen_windows):
+            window.hide()
+            window.deleteLater()
+        screens = self.app.screens()
+        window_count = max(1, len(screens))
+        self.fullscreen_prompt_windows = [self._make_prompt_window(fullscreen=True) for _index in range(window_count)]
+        self.fullscreen_windows = [self._make_break_window(fullscreen=True) for _index in range(window_count)]
 
     def open_dashboard(self) -> None:
         if self.dashboard_dialog is None:
@@ -499,25 +704,51 @@ class EyeBreakController(QObject):
     def show_about(self) -> None:
         QMessageBox.about(
             None,
-            "关于202020Reminder",
-            (
-                "202020Reminder是一款基于20-20-20法则的Windows护眼提醒工具。\n\n"
-                "推荐流程：点击开始 → 自动计时20分钟 → 确认开始休息 → 休息20秒 → 提示完成并进入下一轮。\n"
-                "支持右下角轻提示、小弹窗置顶和全屏遮罩三种提醒方式。\n"
-                "开源、轻量、无广告、无登录、无数据收集。"
-            ),
+            self._t("about_title"),
+            self._t("about_text"),
+        )
+
+    def export_diagnostics(self) -> None:
+        selected_path, _selected_filter = QFileDialog.getSaveFileName(
+            None,
+            self._t("export_title"),
+            "202020Reminder-diagnostics.json",
+            self._t("json_files"),
+        )
+        if not selected_path:
+            return
+        try:
+            export_diagnostics(self, Path(selected_path))
+        except OSError as exc:
+            QMessageBox.warning(None, self._t("export_failed"), self._t("export_error", error=exc))
+            return
+        self.tray.showMessage(
+            APP_DISPLAY_NAME,
+            self._t("exported"),
+            QSystemTrayIcon.MessageIcon.Information,
+            3500,
         )
 
     def quit(self) -> None:
+        self.shutdown()
+        self.app.quit()
+
+    def shutdown(self) -> None:
+        """Persist state exactly once for every normal application exit path."""
+
+        if self._is_shutting_down:
+            return
+        self._is_shutting_down = True
         self._stop_focus_tracking()
         self.stats_repository.flush(force=True)
         self.stats_flush_timer.stop()
+        self.activity_monitor.stop()
+        self.scheduled_resume_timer.stop()
         self.break_timer.stop()
         self.work_timer.stop()
         self._hide_prompt_windows()
         self._hide_break_windows()
         self.tray.hide()
-        self.app.quit()
 
 
 def main() -> int:
@@ -536,10 +767,21 @@ def main() -> int:
         pass
 
     if not QSystemTrayIcon.isSystemTrayAvailable():
-        QMessageBox.critical(None, APP_DISPLAY_NAME, "当前系统不支持系统托盘，程序无法常驻运行。")
+        QMessageBox.critical(
+            None,
+            APP_DISPLAY_NAME,
+            text("tray_unavailable", load_settings().language),
+        )
         return 1
 
+    _instance_guard = SingleInstanceGuard()
+    if not _instance_guard.acquire():
+        return 0
+
     _controller = EyeBreakController(app)
+    _instance_guard.activation_requested.connect(_controller.open_dashboard)
+    app.aboutToQuit.connect(_instance_guard.close)
+    app.aboutToQuit.connect(_controller.shutdown)
     try:
         return app.exec()
     except KeyboardInterrupt:

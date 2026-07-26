@@ -87,7 +87,7 @@
 使用`uv`运行项目：
 
 ```bash
-git clone https://github.com/yourname/202020Reminder.git
+git clone https://github.com/7ywx/202020Reminder.git
 cd 202020Reminder
 uv sync
 uv run 202020reminder
@@ -135,6 +135,7 @@ uv run 202020reminder
 ## 功能特性
 
 - Windows系统托盘常驻
+- 防止重复启动；再次运行会唤起已有实例
 - 20分钟用眼倒计时和进度条
 - 20秒休息倒计时
 - 支持右下角轻提示、小弹窗置顶、全屏遮罩
@@ -153,6 +154,13 @@ uv run 202020reminder
   - 提醒方式
   - 提示音
   - 窗口置顶
+  - 空闲/锁屏自动暂停与返回后继续
+  - 全屏应用中暂缓弹窗
+  - 跟随系统/浅色/深色主题
+  - 简体中文/English界面
+- 支持从托盘暂停30分钟、1小时或2小时
+- 全屏提醒覆盖所有已连接显示器
+- 支持导出不含用户名、完整路径和前台应用名称的本地诊断信息
 - 支持最小化到任务栏和隐藏到托盘
 - 基于PySide6实现
 - 使用`uv`管理虚拟环境、依赖、测试和打包
@@ -171,7 +179,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 运行项目：
 
 ```bash
-git clone https://github.com/yourname/202020Reminder.git
+git clone https://github.com/7ywx/202020Reminder.git
 cd 202020Reminder
 uv sync
 uv run 202020reminder
@@ -246,11 +254,12 @@ dist/202020Reminder.exe
 
 `.github/workflows/release.yml`会在以下情况使用GitHub提供的Windows构建环境自动运行相同的构建脚本，并强制执行测试和代码检查：
 
+- 向`main`或`develop`提交PR（只运行质量检查）；
 - 向`develop`分支推送代码；
 - 推送`v*`格式的版本标签，例如`v0.4.3`；
 - 在GitHub Actions页面手动运行工作流。
 
-构建成功后，进入对应的GitHub Actions运行记录，在`Artifacts`区域下载产物。产物保留30天，文件名包含分支名或标签名。
+分支构建成功后，可在GitHub Actions运行记录的`Artifacts`区域下载产物。推送`v*`标签还会自动创建或更新GitHub Release，并附带exe和SHA-256校验文件。
 
 ---
 
@@ -297,13 +306,13 @@ dist/202020Reminder.exe
 - [x] 控制面板和设置窗口
 - [x] 适合GitHub展示的截图和中英文README
 - [x] 开机自启动
-- [ ] 系统空闲检测
-- [ ] 应用内多语言切换
-- [ ] 便携版`.exe`发布
-- [ ] 深色模式
-- [ ] 全屏应用检测/免打扰模式
-- [ ] 暂停30分钟/1小时/2小时
-- [ ] 更有正反馈的休息完成提示
+- [x] 系统空闲、锁屏与睡眠恢复检测
+- [x] 应用内中英文切换
+- [x] 标签自动发布便携版`.exe`和SHA-256校验文件
+- [x] 跟随系统的深色模式
+- [x] 全屏应用检测/免打扰模式
+- [x] 暂停30分钟/1小时/2小时
+- [x] 显示今日完成次数的休息正反馈
 
 ---
 

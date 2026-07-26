@@ -86,7 +86,7 @@ Download the latest **`202020Reminder.exe`** from **GitHub Releases** and run it
 Clone the repository and run it with `uv`:
 
 ```bash
-git clone https://github.com/yourname/202020Reminder.git
+git clone https://github.com/7ywx/202020Reminder.git
 cd 202020Reminder
 uv sync
 uv run 202020reminder
@@ -136,6 +136,7 @@ Launch app
 ## Features
 
 - Windows tray app that keeps running in the background
+- Single-instance activation instead of duplicate tray timers
 - Visible 20-minute countdown and progress bar
 - 20-second break countdown
 - Tray notification, popup reminder, and fullscreen overlay
@@ -154,6 +155,13 @@ Launch app
   - reminder modes
   - sound
   - always-on-top behavior
+  - idle/lock auto-pause and return-to-computer resume
+  - fullscreen reminder deferral
+  - system/light/dark theme
+  - Simplified Chinese/English UI
+- Timed pause for 30 minutes, 1 hour, or 2 hours
+- Fullscreen reminders across all connected displays
+- Privacy-safe local diagnostics export
 - Minimize-to-taskbar and hide-to-tray behavior
 - Built with PySide6
 - `uv`-first developer workflow
@@ -172,7 +180,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 Run the project:
 
 ```bash
-git clone https://github.com/yourname/202020Reminder.git
+git clone https://github.com/7ywx/202020Reminder.git
 cd 202020Reminder
 uv sync
 uv run 202020reminder
@@ -247,11 +255,12 @@ To run tests and lint checks after pulling, use:
 
 `.github/workflows/release.yml` runs the same build script with mandatory tests and lint checks on a GitHub-hosted Windows runner when:
 
+- A pull request targets `main` or `develop` (quality checks only).
 - Code is pushed to `develop`.
 - A `v*` version tag such as `v0.4.3` is pushed.
 - The workflow is started manually from the GitHub Actions page.
 
-After a successful run, download the executable from the run's `Artifacts` section. Artifacts are retained for 30 days and include the source branch or tag in the file name.
+After a successful branch build, download the executable from the run's `Artifacts` section. A `v*` tag also creates or updates a GitHub Release with the executable and its SHA-256 checksum.
 
 ---
 
@@ -298,13 +307,13 @@ After a successful run, download the executable from the run's `Artifacts` secti
 - [X] Control panel and settings dialog
 - [X] GitHub-friendly screenshots and bilingual README
 - [X] Auto start on boot
-- [ ] Idle detection
-- [ ] Multi-language UI inside the app
-- [ ] Portable `.exe` release
-- [ ] Dark mode
-- [ ] Fullscreen app detection / do-not-disturb mode
-- [ ] Pause for 30 minutes / 1 hour / 2 hours
-- [ ] Better break-completion encouragement
+- [X] Idle, lock, and sleep-resume detection
+- [X] Simplified Chinese/English UI
+- [X] Tagged portable `.exe` release with SHA-256 checksum
+- [X] System-aware dark mode
+- [X] Fullscreen app detection / do-not-disturb mode
+- [X] Pause for 30 minutes / 1 hour / 2 hours
+- [X] Break-completion encouragement with today's count
 
 ---
 

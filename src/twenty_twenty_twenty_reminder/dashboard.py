@@ -26,7 +26,9 @@ from PySide6.QtWidgets import (
 )
 
 from .constants import APP_DISPLAY_NAME, APP_VERSION, format_mmss
+from .i18n import text
 from .stats import DailyStats, HourlyStats, PeriodStats
+from .theme import apply_widget_theme, is_dark_theme
 
 if TYPE_CHECKING:
     from .app import EyeBreakController
@@ -41,14 +43,23 @@ MUTED = QColor("#64748b")
 GRID = QColor("#e4eaf2")
 
 WEEKDAY_NAMES = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+WEEKDAY_NAMES_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
-def format_duration(total_seconds: int, *, zero_as_seconds: bool = False) -> str:
+def format_duration(total_seconds: int, *, zero_as_seconds: bool = False, language: str = "zh_CN") -> str:
     seconds = max(0, int(total_seconds))
     if seconds == 0:
+        if language == "en":
+            return "0 sec" if zero_as_seconds else "0 min"
         return "0秒" if zero_as_seconds else "0分钟"
     hours, remainder = divmod(seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
+    if language == "en":
+        if hours:
+            return f"{hours} hr {minutes} min" if minutes else f"{hours} hr"
+        if minutes:
+            return f"{minutes} min {seconds} sec" if seconds and minutes < 5 else f"{minutes} min"
+        return f"{seconds} sec"
     if hours:
         return f"{hours}小时{minutes}分" if minutes else f"{hours}小时"
     if minutes:
@@ -59,15 +70,21 @@ def format_duration(total_seconds: int, *, zero_as_seconds: bool = False) -> str
 class OutcomeTimelineWidget(QWidget):
     """Three aligned event rows below the hourly focus chart."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, language: str = "zh_CN", parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.language = language
         self.hours = [HourlyStats() for _ in range(24)]
+        self.dark_mode = False
         self.setMinimumHeight(94)
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_hours(self, hours: list[HourlyStats]) -> None:
         self.hours = list(hours[:24]) + [HourlyStats() for _ in range(max(0, 24 - len(hours)))]
+        self.update()
+
+    def set_dark_mode(self, enabled: bool) -> None:
+        self.dark_mode = enabled
         self.update()
 
     def _hour_at(self, x: float) -> int | None:
@@ -83,13 +100,20 @@ class OutcomeTimelineWidget(QWidget):
             QToolTip.hideText()
             return
         stats = self.hours[hour]
+        outcomes = (
+            f"Done {stats.completed_breaks} · Skip {stats.skipped_breaks} · Later {stats.snoozed_breaks}"
+            if self.language == "en"
+            else f"完成 {stats.completed_breaks}次 · 跳过 {stats.skipped_breaks}次 · 稍后 {stats.snoozed_breaks}次"
+        )
         QToolTip.showText(
             event.globalPosition().toPoint(),
             (
                 f"{hour:02d}:00–{hour:02d}:59\n"
-                f"用眼 {format_duration(stats.focus_seconds)}\n"
-                f"完成 {stats.completed_breaks}次 · 跳过 {stats.skipped_breaks}次 · 稍后 {stats.snoozed_breaks}次\n"
-                f"休息 {format_duration(stats.rest_seconds, zero_as_seconds=True)}"
+                f"{'Focus' if self.language == 'en' else '用眼'} "
+                f"{format_duration(stats.focus_seconds, language=self.language)}\n"
+                f"{outcomes}\n"
+                f"{'Rest' if self.language == 'en' else '休息'} "
+                f"{format_duration(stats.rest_seconds, zero_as_seconds=True, language=self.language)}"
             ),
             self,
         )
@@ -102,24 +126,24 @@ class OutcomeTimelineWidget(QWidget):
         del event
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#ffffff"))
+        painter.fillRect(self.rect(), QColor("#111827" if self.dark_mode else "#ffffff"))
 
         left = 72.0
         right = 18.0
         width = max(1.0, self.width() - left - right)
         row_height = self.height() / 3
         rows = (
-            ("完成", GREEN, lambda hour: hour.completed_breaks),
-            ("跳过", ORANGE, lambda hour: hour.skipped_breaks),
-            ("稍后", YELLOW, lambda hour: hour.snoozed_breaks),
+            ("Done" if self.language == "en" else "完成", GREEN, lambda hour: hour.completed_breaks),
+            ("Skip" if self.language == "en" else "跳过", ORANGE, lambda hour: hour.skipped_breaks),
+            ("Later" if self.language == "en" else "稍后", YELLOW, lambda hour: hour.snoozed_breaks),
         )
 
         painter.setFont(QFont(self.font().family(), 9))
         for row_index, (label, color, getter) in enumerate(rows):
             y = row_height * (row_index + 0.5)
-            painter.setPen(MUTED)
+            painter.setPen(QColor("#94a3b8") if self.dark_mode else MUTED)
             painter.drawText(QRectF(10, y - 10, 52, 20), Qt.AlignmentFlag.AlignVCenter, label)
-            painter.setPen(QPen(GRID, 1, Qt.PenStyle.DotLine))
+            painter.setPen(QPen(QColor("#334155") if self.dark_mode else GRID, 1, Qt.PenStyle.DotLine))
             painter.drawLine(QPointF(left, y), QPointF(left + width, y))
             for hour_index, hour in enumerate(self.hours):
                 count = getter(hour)
@@ -136,14 +160,16 @@ class OutcomeTimelineWidget(QWidget):
 
 
 class DailyUsageChart(QWidget):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, language: str = "zh_CN", parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.language = language
         self._hours = [HourlyStats() for _ in range(24)]
+        self.dark_mode = False
         self.chart_view = QChartView()
         self.chart_view.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.chart_view.setStyleSheet("background: #ffffff; border: 0;")
         self.chart_view.setMinimumHeight(210)
-        self.timeline = OutcomeTimelineWidget()
+        self.timeline = OutcomeTimelineWidget(language)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -152,9 +178,17 @@ class DailyUsageChart(QWidget):
         layout.addWidget(self.timeline)
         self.set_data(self._hours)
 
+    def set_dark_mode(self, enabled: bool) -> None:
+        if self.dark_mode == enabled:
+            return
+        self.dark_mode = enabled
+        self.timeline.set_dark_mode(enabled)
+        self.chart_view.setStyleSheet(f"background: {'#111827' if enabled else '#ffffff'}; border: 0;")
+        self.set_data(self._hours)
+
     def set_data(self, hours: list[HourlyStats]) -> None:
         self._hours = list(hours[:24]) + [HourlyStats() for _ in range(max(0, 24 - len(hours)))]
-        focus_set = QBarSet("用眼时长（分钟）")
+        focus_set = QBarSet("Focus (minutes)" if self.language == "en" else "用眼时长（分钟）")
         focus_set.append([hour.focus_seconds / 60 for hour in self._hours])
         focus_set.setColor(BLUE)
         focus_set.setBorderColor(BLUE)
@@ -164,14 +198,17 @@ class DailyUsageChart(QWidget):
         series.append(focus_set)
         series.setBarWidth(0.72)
 
+        surface = QColor("#111827" if self.dark_mode else "#ffffff")
+        muted = QColor("#94a3b8") if self.dark_mode else MUTED
+        grid = QColor("#334155") if self.dark_mode else GRID
         chart = QChart()
         chart.addSeries(series)
         chart.setBackgroundVisible(True)
-        chart.setBackgroundBrush(QBrush(QColor("#ffffff")))
+        chart.setBackgroundBrush(QBrush(surface))
         chart.setBackgroundRoundness(0)
         chart.setDropShadowEnabled(False)
         chart.setPlotAreaBackgroundVisible(True)
-        chart.setPlotAreaBackgroundBrush(QBrush(QColor("#ffffff")))
+        chart.setPlotAreaBackgroundBrush(QBrush(surface))
         chart.setMargins(QMargins(4, 4, 8, 0))
         chart.legend().hide()
 
@@ -179,19 +216,19 @@ class DailyUsageChart(QWidget):
         # QBarCategoryAxis requires category strings to be unique; repeated blank
         # labels collapse categories and shift the bars away from their hours.
         axis_x.append([str(hour) for hour in range(24)])
-        axis_x.setLabelsColor(MUTED)
+        axis_x.setLabelsColor(muted)
         axis_x.setGridLineVisible(False)
-        axis_x.setTitleText("小时")
-        axis_x.setTitleBrush(MUTED)
+        axis_x.setTitleText("Hour" if self.language == "en" else "小时")
+        axis_x.setTitleBrush(muted)
 
         axis_y = QValueAxis()
         axis_y.setRange(0, 60)
         axis_y.setTickCount(4)
         axis_y.setLabelFormat("%.0f")
-        axis_y.setLabelsColor(MUTED)
-        axis_y.setGridLineColor(GRID)
-        axis_y.setTitleText("分钟")
-        axis_y.setTitleBrush(MUTED)
+        axis_y.setLabelsColor(muted)
+        axis_y.setGridLineColor(grid)
+        axis_y.setTitleText("Minutes" if self.language == "en" else "分钟")
+        axis_y.setTitleBrush(muted)
 
         chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
         chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
@@ -205,29 +242,48 @@ class DailyUsageChart(QWidget):
             QToolTip.hideText()
             return
         stats = self._hours[index]
+        outcomes = (
+            f"Done {stats.completed_breaks} · Skip {stats.skipped_breaks} · Later {stats.snoozed_breaks}"
+            if self.language == "en"
+            else f"完成 {stats.completed_breaks}次 · 跳过 {stats.skipped_breaks}次 · 稍后 {stats.snoozed_breaks}次"
+        )
         QToolTip.showText(
             QCursor.pos(),
             (
                 f"{index:02d}:00–{index:02d}:59\n"
-                f"用眼 {format_duration(stats.focus_seconds)}\n"
-                f"完成 {stats.completed_breaks}次 · 跳过 {stats.skipped_breaks}次 · 稍后 {stats.snoozed_breaks}次\n"
-                f"休息 {format_duration(stats.rest_seconds, zero_as_seconds=True)}"
+                f"{'Focus' if self.language == 'en' else '用眼'} "
+                f"{format_duration(stats.focus_seconds, language=self.language)}\n"
+                f"{outcomes}\n"
+                f"{'Rest' if self.language == 'en' else '休息'} "
+                f"{format_duration(stats.rest_seconds, zero_as_seconds=True, language=self.language)}"
             ),
             self.chart_view,
         )
 
 
 class WeeklyCompletionChart(QChartView):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, language: str = "zh_CN", parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.language = language
         self._days: tuple[DailyStats, ...] = ()
+        self.dark_mode = False
         self.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.setStyleSheet("background: #ffffff; border: 0;")
         self.setMinimumHeight(304)
 
+    def set_dark_mode(self, enabled: bool) -> None:
+        if self.dark_mode == enabled:
+            return
+        self.dark_mode = enabled
+        self.setStyleSheet(f"background: {'#111827' if enabled else '#ffffff'}; border: 0;")
+        self.set_data(self._days)
+
     def set_data(self, days: tuple[DailyStats, ...]) -> None:
         self._days = days
-        completed_set = QBarSet("完成次数")
+        surface = QColor("#111827" if self.dark_mode else "#ffffff")
+        muted = QColor("#94a3b8") if self.dark_mode else MUTED
+        grid = QColor("#334155") if self.dark_mode else GRID
+        completed_set = QBarSet("Completed" if self.language == "en" else "完成次数")
         completed_set.append([day.completed_breaks for day in days])
         completed_set.setColor(BLUE)
         completed_set.setBorderColor(BLUE)
@@ -238,7 +294,7 @@ class WeeklyCompletionChart(QChartView):
         bars.setBarWidth(0.56)
 
         rate_line = QLineSeries()
-        rate_line.setName("完成率")
+        rate_line.setName("Completion rate" if self.language == "en" else "完成率")
         rate_line.setColor(GREEN)
         rate_line.setPen(QPen(GREEN, 3))
         rate_line.setPointsVisible(True)
@@ -252,18 +308,18 @@ class WeeklyCompletionChart(QChartView):
         chart.addSeries(bars)
         chart.addSeries(rate_line)
         chart.setBackgroundVisible(True)
-        chart.setBackgroundBrush(QBrush(QColor("#ffffff")))
+        chart.setBackgroundBrush(QBrush(surface))
         chart.setBackgroundRoundness(0)
         chart.setDropShadowEnabled(False)
         chart.setPlotAreaBackgroundVisible(True)
-        chart.setPlotAreaBackgroundBrush(QBrush(QColor("#ffffff")))
+        chart.setPlotAreaBackgroundBrush(QBrush(surface))
         chart.setMargins(QMargins(4, 4, 8, 4))
         chart.legend().setAlignment(Qt.AlignmentFlag.AlignBottom)
-        chart.legend().setLabelColor(MUTED)
+        chart.legend().setLabelColor(muted)
 
         axis_categories = QBarCategoryAxis()
-        axis_categories.append(list(WEEKDAY_NAMES))
-        axis_categories.setLabelsColor(MUTED)
+        axis_categories.append(list(WEEKDAY_NAMES_EN if self.language == "en" else WEEKDAY_NAMES))
+        axis_categories.setLabelsColor(muted)
         axis_categories.setGridLineVisible(False)
 
         max_completed = max((day.completed_breaks for day in days), default=0)
@@ -271,10 +327,10 @@ class WeeklyCompletionChart(QChartView):
         axis_counts.setRange(0, max(4, max_completed + 1))
         axis_counts.setTickCount(max(3, min(6, max_completed + 2)))
         axis_counts.setLabelFormat("%.0f")
-        axis_counts.setLabelsColor(MUTED)
-        axis_counts.setGridLineColor(GRID)
-        axis_counts.setTitleText("完成次数")
-        axis_counts.setTitleBrush(MUTED)
+        axis_counts.setLabelsColor(muted)
+        axis_counts.setGridLineColor(grid)
+        axis_counts.setTitleText("Completed" if self.language == "en" else "完成次数")
+        axis_counts.setTitleBrush(muted)
 
         axis_line_x = QValueAxis()
         axis_line_x.setRange(-0.5, 6.5)
@@ -286,7 +342,7 @@ class WeeklyCompletionChart(QChartView):
         axis_rate.setLabelFormat("%.0f%%")
         axis_rate.setLabelsColor(GREEN)
         axis_rate.setGridLineVisible(False)
-        axis_rate.setTitleText("完成率")
+        axis_rate.setTitleText("Completion rate" if self.language == "en" else "完成率")
         axis_rate.setTitleBrush(GREEN)
 
         chart.addAxis(axis_categories, Qt.AlignmentFlag.AlignBottom)
@@ -302,6 +358,14 @@ class WeeklyCompletionChart(QChartView):
     def _tooltip_text(self, index: int) -> str:
         day = self._days[index]
         rate = f"{day.completion_rate * 100:.0f}%" if day.reminder_opportunities else "--"
+        if self.language == "en":
+            return (
+                f"{day.day:%Y-%m-%d} {WEEKDAY_NAMES_EN[day.day.weekday()]}\n"
+                f"Completed {day.completed_breaks} · rate {rate}\n"
+                f"Focus {format_duration(day.total_focus_seconds, language=self.language)}\n"
+                f"Skipped {day.skipped_breaks} · later {day.snoozed_breaks}\n"
+                f"Rest {format_duration(day.total_rest_seconds, zero_as_seconds=True, language=self.language)}"
+            )
         return (
             f"{day.day.month}月{day.day.day}日 {WEEKDAY_NAMES[day.day.weekday()]}\n"
             f"完成 {day.completed_breaks}次 · 完成率 {rate}\n"
@@ -364,7 +428,7 @@ class DashboardDialog(QDialog):
         self._last_today = today
         self._last_stats_signature: tuple[object, ...] | None = None
 
-        self.setWindowTitle(f"控制面板 - {APP_DISPLAY_NAME} v{APP_VERSION}")
+        self.setWindowTitle(f"{self._t('dashboard_title')} - {APP_DISPLAY_NAME} v{APP_VERSION}")
         self.resize(1180, 780)
         self.setMinimumSize(900, 640)
         self.setWindowFlags(
@@ -377,6 +441,7 @@ class DashboardDialog(QDialog):
         self.setStyleSheet(self._style_sheet())
 
         self._build_ui()
+        self.apply_theme()
         self.refresh_timer = QTimer(self)
         self.refresh_timer.setInterval(1000)
         self.refresh_timer.timeout.connect(self.refresh)
@@ -415,6 +480,15 @@ class DashboardDialog(QDialog):
             QScrollArea { border: 0; background: transparent; }
         """
 
+    def apply_theme(self) -> None:
+        dark = is_dark_theme(self.controller.settings.theme)
+        apply_widget_theme(self, dark=dark)
+        self.daily_chart.set_dark_mode(dark)
+        self.weekly_chart.set_dark_mode(dark)
+
+    def _t(self, key: str, **values: object) -> str:
+        return text(key, self.controller.settings.language, **values)
+
     def _build_ui(self) -> None:
         content = QWidget()
         content.setObjectName("dashboardContent")
@@ -423,9 +497,9 @@ class DashboardDialog(QDialog):
         page.setSpacing(14)
 
         title_block = QVBoxLayout()
-        title = QLabel("20-20-20 用眼与休息统计")
+        title = QLabel(self._t("stats_heading"))
         title.setObjectName("pageTitle")
-        subtitle = QLabel("应用内计时数据 · 仅保存在本机")
+        subtitle = QLabel(self._t("local_data_subtitle"))
         subtitle.setObjectName("pageSubtitle")
         title_block.addWidget(title)
         title_block.addWidget(subtitle)
@@ -446,7 +520,7 @@ class DashboardDialog(QDialog):
         header.addWidget(self.next_label)
         page.addLayout(header)
 
-        self.countdown_title = QLabel("本轮用眼倒计时")
+        self.countdown_title = QLabel(self._t("focus_round"))
         self.countdown_title.setObjectName("countdownTitle")
         self.countdown_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.countdown_value = QLabel()
@@ -473,8 +547,8 @@ class DashboardDialog(QDialog):
         page.addWidget(insight_card)
 
         period_toolbar = QHBoxLayout()
-        self.day_button = QPushButton("日")
-        self.week_button = QPushButton("周")
+        self.day_button = QPushButton(self._t("day"))
+        self.week_button = QPushButton(self._t("week"))
         for button in (self.day_button, self.week_button):
             button.setObjectName("segmentButton")
             button.setCheckable(True)
@@ -488,15 +562,15 @@ class DashboardDialog(QDialog):
 
         self.previous_button = QPushButton()
         self.previous_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowBack))
-        self.previous_button.setToolTip("上一周期")
-        self.previous_button.setAccessibleName("上一周期")
+        self.previous_button.setToolTip(self._t("previous_period"))
+        self.previous_button.setAccessibleName(self._t("previous_period"))
         self.previous_button.clicked.connect(lambda: self.navigate_period(-1))
         self.next_button = QPushButton()
         self.next_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_ArrowForward))
-        self.next_button.setToolTip("下一周期")
-        self.next_button.setAccessibleName("下一周期")
+        self.next_button.setToolTip(self._t("next_period"))
+        self.next_button.setAccessibleName(self._t("next_period"))
         self.next_button.clicked.connect(lambda: self.navigate_period(1))
-        self.current_button = QPushButton("回到今天")
+        self.current_button = QPushButton(self._t("today"))
         self.current_button.clicked.connect(self.go_current)
         self.date_label = QLabel()
         self.date_label.setObjectName("dateLabel")
@@ -523,8 +597,8 @@ class DashboardDialog(QDialog):
         self.empty_label = QLabel()
         self.empty_label.setObjectName("emptyLabel")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.daily_chart = DailyUsageChart()
-        self.weekly_chart = WeeklyCompletionChart()
+        self.daily_chart = DailyUsageChart(self.controller.settings.language)
+        self.weekly_chart = WeeklyCompletionChart(self.controller.settings.language)
         self.chart_stack = QStackedWidget()
         self.chart_stack.addWidget(self.daily_chart)
         self.chart_stack.addWidget(self.weekly_chart)
@@ -534,14 +608,14 @@ class DashboardDialog(QDialog):
         page.addWidget(chart_card)
 
         card_specs = (
-            ("completed", "已完成休息", "#1677ff"),
-            ("skipped", "跳过休息", "#f97316"),
-            ("snoozed", "稍后提醒", "#eab308"),
-            ("rest", "累计休息", "#16a86b"),
-            ("rate", "完成率", "#7c3aed"),
-            ("longest", "最长连续用眼", "#2563eb"),
-            ("pace", "平均每2小时完成", "#10b981"),
-            ("focus", "总用眼时长", "#8b5cf6"),
+            ("completed", self._t("completed_breaks"), "#1677ff"),
+            ("skipped", self._t("skipped_breaks"), "#f97316"),
+            ("snoozed", self._t("snoozed_reminders"), "#eab308"),
+            ("rest", self._t("total_rest"), "#16a86b"),
+            ("rate", self._t("completion_rate"), "#7c3aed"),
+            ("longest", self._t("longest_focus"), "#2563eb"),
+            ("pace", self._t("pace"), "#10b981"),
+            ("focus", self._t("total_focus"), "#8b5cf6"),
         )
         self.cards: dict[str, StatCard] = {}
         cards_layout = QGridLayout()
@@ -559,17 +633,17 @@ class DashboardDialog(QDialog):
         scroll.setWidgetResizable(True)
         scroll.setWidget(content)
 
-        self.start_button = QPushButton("开始")
+        self.start_button = QPushButton(self._t("start"))
         self.start_button.setObjectName("primaryButton")
-        self.pause_button = QPushButton("暂停")
-        self.break_now_button = QPushButton("立即休息")
-        self.reset_button = QPushButton("重置计时")
-        minimize_button = QPushButton("最小化到任务栏")
-        close_button = QPushButton("隐藏到托盘")
+        self.pause_button = QPushButton(self._t("pause"))
+        self.break_now_button = QPushButton(self._t("break_now"))
+        self.reset_button = QPushButton(self._t("reset_timer"))
+        minimize_button = QPushButton(self._t("minimize"))
+        close_button = QPushButton(self._t("hide_to_tray"))
         self.start_button.clicked.connect(self.controller.start_or_resume)
         self.pause_button.clicked.connect(self.controller.toggle_pause)
         self.break_now_button.clicked.connect(lambda: self.controller.request_break(manual=True))
-        self.reset_button.clicked.connect(self.controller.reset_work_timer)
+        self.reset_button.clicked.connect(lambda: self.controller.reset_work_timer(start=True))
         minimize_button.clicked.connect(self.showMinimized)
         close_button.clicked.connect(self.close)
 
@@ -657,26 +731,36 @@ class DashboardDialog(QDialog):
 
     def _refresh_navigation(self) -> None:
         today = date.today()
+        language = self.controller.settings.language
         if self.mode == "day":
             is_current = self.selected_day == today
-            weekday = WEEKDAY_NAMES[self.selected_day.weekday()]
-            prefix = "今天 · " if is_current else ""
-            self.date_label.setText(
-                f"{prefix}{self.selected_day.year}年{self.selected_day.month}月{self.selected_day.day}日 {weekday}"
-            )
-            self.current_button.setText("回到今天")
-            self.chart_title.setText("每小时用眼与休息执行")
+            if language == "en":
+                weekday = WEEKDAY_NAMES_EN[self.selected_day.weekday()]
+                prefix = "Today · " if is_current else ""
+                self.date_label.setText(f"{prefix}{self.selected_day:%Y-%m-%d} {weekday}")
+            else:
+                weekday = WEEKDAY_NAMES[self.selected_day.weekday()]
+                prefix = "今天 · " if is_current else ""
+                self.date_label.setText(
+                    f"{prefix}{self.selected_day.year}年{self.selected_day.month}月{self.selected_day.day}日 {weekday}"
+                )
+            self.current_button.setText(self._t("today"))
+            self.chart_title.setText(self._t("hourly_chart"))
         else:
             current_monday = today - timedelta(days=today.weekday())
             is_current = self.selected_week_start == current_monday
             end = self.selected_week_start + timedelta(days=6)
-            prefix = "本周 · " if is_current else ""
-            self.date_label.setText(
-                f"{prefix}{self.selected_week_start.year}年{self.selected_week_start.month}月{self.selected_week_start.day}日"
-                f" – {end.month}月{end.day}日"
-            )
-            self.current_button.setText("回到本周")
-            self.chart_title.setText("每日完成次数与完成率")
+            if language == "en":
+                prefix = "This week · " if is_current else ""
+                self.date_label.setText(f"{prefix}{self.selected_week_start:%Y-%m-%d} – {end:%Y-%m-%d}")
+            else:
+                prefix = "本周 · " if is_current else ""
+                self.date_label.setText(
+                    f"{prefix}{self.selected_week_start.year}年{self.selected_week_start.month}月"
+                    f"{self.selected_week_start.day}日 – {end.month}月{end.day}日"
+                )
+            self.current_button.setText(self._t("this_week"))
+            self.chart_title.setText(self._t("weekly_chart"))
         self.next_button.setEnabled(not is_current)
         self.current_button.setEnabled(not is_current)
 
@@ -694,50 +778,108 @@ class DashboardDialog(QDialog):
         else:
             self.weekly_chart.set_data(period.days)
 
+        language = self.controller.settings.language
         if period.has_data:
             self.empty_label.hide()
         else:
-            self.empty_label.setText("这一时间范围还没有记录；启动用眼计时后，数据会自动出现在这里。")
+            self.empty_label.setText(self._t("no_period_data"))
             self.empty_label.show()
 
-        scope = "今天" if self.mode == "day" and self.selected_day == date.today() else "所选周期"
-        self.insight_title.setText(
-            f"{scope}记录用眼 {format_duration(period.total_focus_seconds)}，完成 {period.completed_breaks} 次休息"
-        )
+        if language == "en":
+            scope = "Today" if self.mode == "day" and self.selected_day == date.today() else "Selected period"
+            self.insight_title.setText(
+                f"{scope}: {format_duration(period.total_focus_seconds, language=language)} focus, "
+                f"{period.completed_breaks} breaks completed"
+            )
+        else:
+            scope = "今天" if self.mode == "day" and self.selected_day == date.today() else "所选周期"
+            self.insight_title.setText(
+                f"{scope}记录用眼 {format_duration(period.total_focus_seconds)}，完成 {period.completed_breaks} 次休息"
+            )
         if not period.has_data:
-            self.insight_detail.setText("暂无可分析数据。应用不会读取 Windows 全局屏幕使用时间。")
+            self.insight_detail.setText(self._t("no_analysis"))
         elif not previous.has_data:
-            self.insight_detail.setText("暂无上一周期数据可供比较；继续使用后会显示完成率和用眼时长变化。")
+            self.insight_detail.setText(
+                "No previous-period data for comparison yet."
+                if language == "en"
+                else "暂无上一周期数据可供比较；继续使用后会显示完成率和用眼时长变化。"
+            )
         else:
             point_change = (period.completion_rate - previous.completion_rate) * 100
             focus_change = period.total_focus_seconds - previous.total_focus_seconds
-            rate_text = f"完成率较上一周期 {point_change:+.0f} 个百分点"
-            focus_text = f"用眼时长较上一周期 {'增加' if focus_change >= 0 else '减少'} {format_duration(abs(focus_change))}"
-            self.insight_detail.setText(f"{rate_text}；{focus_text}。")
+            if language == "en":
+                self.insight_detail.setText(
+                    f"Completion rate {point_change:+.0f} points; focus time "
+                    f"{'increased' if focus_change >= 0 else 'decreased'} by "
+                    f"{format_duration(abs(focus_change), language=language)}."
+                )
+            else:
+                rate_text = f"完成率较上一周期 {point_change:+.0f} 个百分点"
+                focus_text = (
+                    f"用眼时长较上一周期 {'增加' if focus_change >= 0 else '减少'} {format_duration(abs(focus_change))}"
+                )
+                self.insight_detail.setText(f"{rate_text}；{focus_text}。")
 
         rate_value = f"{period.completion_rate * 100:.0f}%" if period.reminder_opportunities else "--"
-        rate_note = "暂无完成或跳过记录"
+        rate_note = "No completed or skipped breaks" if language == "en" else "暂无完成或跳过记录"
         if period.reminder_opportunities:
             if previous.reminder_opportunities:
-                rate_note = f"较上一周期 {(period.completion_rate - previous.completion_rate) * 100:+.0f} 个百分点"
+                change = (period.completion_rate - previous.completion_rate) * 100
+                rate_note = (
+                    f"{change:+.0f} points vs previous period"
+                    if language == "en"
+                    else f"较上一周期 {change:+.0f} 个百分点"
+                )
             else:
-                rate_note = f"休息机会 {period.reminder_opportunities} 次"
-        focus_note = "暂无上一周期数据"
+                rate_note = (
+                    f"{period.reminder_opportunities} break opportunities"
+                    if language == "en"
+                    else f"休息机会 {period.reminder_opportunities} 次"
+                )
+        focus_note = "No previous-period data" if language == "en" else "暂无上一周期数据"
         if previous.has_data:
             delta = period.total_focus_seconds - previous.total_focus_seconds
-            focus_note = f"较上一周期 {'+' if delta >= 0 else '-'}{format_duration(abs(delta))}"
+            delta_text = format_duration(abs(delta), language=language)
+            focus_note = (
+                f"{'+' if delta >= 0 else '-'}{delta_text} vs previous period"
+                if language == "en"
+                else f"较上一周期 {'+' if delta >= 0 else '-'}{delta_text}"
+            )
 
-        self.cards["completed"].set_content(f"{period.completed_breaks}次", f"休息机会 {period.reminder_opportunities} 次")
-        self.cards["skipped"].set_content(f"{period.skipped_breaks}次", "参与完成率计算")
-        self.cards["snoozed"].set_content(f"{period.snoozed_breaks}次", "表示延后，不计入完成率")
+        count_suffix = "" if language == "en" else "次"
+        opportunities = (
+            f"{period.reminder_opportunities} break opportunities"
+            if language == "en"
+            else f"休息机会 {period.reminder_opportunities} 次"
+        )
+        self.cards["completed"].set_content(f"{period.completed_breaks}{count_suffix}", opportunities)
+        self.cards["skipped"].set_content(
+            f"{period.skipped_breaks}{count_suffix}",
+            "Included in completion rate" if language == "en" else "参与完成率计算",
+        )
+        self.cards["snoozed"].set_content(
+            f"{period.snoozed_breaks}{count_suffix}",
+            "Deferred; excluded from completion rate" if language == "en" else "表示延后，不计入完成率",
+        )
         self.cards["rest"].set_content(
-            format_duration(period.total_rest_seconds, zero_as_seconds=True), "实际完成休息时长"
+            format_duration(period.total_rest_seconds, zero_as_seconds=True, language=language),
+            "Actual completed rest time" if language == "en" else "实际完成休息时长",
         )
         self.cards["rate"].set_content(rate_value, rate_note)
-        self.cards["longest"].set_content(format_duration(period.longest_focus_seconds), "完成或跳过时结算")
-        pace_value = f"{period.completed_per_two_hours:.1f}次" if period.total_focus_seconds else "--"
-        self.cards["pace"].set_content(pace_value, "按应用内用眼时长折算")
-        self.cards["focus"].set_content(format_duration(period.total_focus_seconds), focus_note)
+        self.cards["longest"].set_content(
+            format_duration(period.longest_focus_seconds, language=language),
+            "Settled on completion or skip" if language == "en" else "完成或跳过时结算",
+        )
+        pace_value = (
+            f"{period.completed_per_two_hours:.1f}{'' if language == 'en' else '次'}"
+            if period.total_focus_seconds
+            else "--"
+        )
+        self.cards["pace"].set_content(
+            pace_value,
+            "Based on in-app focus time" if language == "en" else "按应用内用眼时长折算",
+        )
+        self.cards["focus"].set_content(format_duration(period.total_focus_seconds, language=language), focus_note)
 
     def refresh(self, *, force_statistics: bool = False) -> None:
         today = date.today()
@@ -753,57 +895,57 @@ class DashboardDialog(QDialog):
         work_total = self.controller.settings.work_minutes * 60
         break_total = self.controller.settings.break_seconds
         if self.controller.is_on_break:
-            status = "正在休息"
-            next_step = f"请看向远处，还剩 {self.controller.break_remaining} 秒"
-            countdown_title = "休息倒计时"
+            status = self._t("status_resting")
+            next_step = self._t("next_resting", seconds=self.controller.break_remaining)
+            countdown_title = self._t("break_timer")
             countdown_text = f"{self.controller.break_remaining}s"
             progress_total = max(1, break_total)
             progress_value = progress_total - max(0, self.controller.break_remaining)
-            start_text = "休息中"
+            start_text = self._t("resting_button")
             start_enabled = False
             pause_enabled = False
             break_enabled = False
         elif self.controller.is_waiting_break_confirmation:
-            status = "等待休息确认"
-            next_step = "本轮已到，请开始休息、稍后提醒或跳过本次"
-            countdown_title = "本轮用眼倒计时"
+            status = self._t("status_waiting")
+            next_step = self._t("next_waiting")
+            countdown_title = self._t("focus_round")
             countdown_text = "00:00"
             progress_total = max(1, work_total)
             progress_value = progress_total
-            start_text = f"开始休息{break_total}秒"
+            start_text = self._t("start_break_seconds", seconds=break_total)
             start_enabled = True
             pause_enabled = False
             break_enabled = False
         elif not self.controller.is_started:
-            status = "未开始"
-            next_step = f"点击开始，进入 {self.controller.settings.work_minutes} 分钟用眼计时"
-            countdown_title = "本轮用眼倒计时"
+            status = self._t("status_not_started")
+            next_step = self._t("next_not_started", minutes=self.controller.settings.work_minutes)
+            countdown_title = self._t("focus_round")
             countdown_text = format_mmss(work_total)
             progress_total = max(1, work_total)
             progress_value = 0
-            start_text = "开始"
+            start_text = self._t("start")
             start_enabled = True
             pause_enabled = False
             break_enabled = False
         elif self.controller.is_paused:
-            status = "已暂停"
-            next_step = f"剩余 {format_mmss(self.controller.work_remaining)}，点击继续恢复计时"
-            countdown_title = "本轮用眼倒计时"
+            status = self._t("status_paused")
+            next_step = self._t("next_paused", time=format_mmss(self.controller.work_remaining))
+            countdown_title = self._t("focus_round")
             countdown_text = format_mmss(self.controller.work_remaining)
             progress_total = max(1, work_total)
             progress_value = progress_total - max(0, self.controller.work_remaining)
-            start_text = "继续"
+            start_text = self._t("continue")
             start_enabled = True
             pause_enabled = False
             break_enabled = True
         else:
-            status = "运行中"
-            next_step = f"距离下次休息还有 {format_mmss(self.controller.work_remaining)}"
-            countdown_title = "本轮用眼倒计时"
+            status = self._t("status_running")
+            next_step = self._t("next_running", time=format_mmss(self.controller.work_remaining))
+            countdown_title = self._t("focus_round")
             countdown_text = format_mmss(self.controller.work_remaining)
             progress_total = max(1, work_total)
             progress_value = progress_total - max(0, self.controller.work_remaining)
-            start_text = "正在计时"
+            start_text = self._t("running")
             start_enabled = False
             pause_enabled = True
             break_enabled = True
@@ -826,7 +968,7 @@ class DashboardDialog(QDialog):
         if self.controller.tray.isVisible():
             self.controller.tray.showMessage(
                 APP_DISPLAY_NAME,
-                "控制面板已隐藏到托盘，计时会继续运行。",
+                self._t("hidden_notice"),
                 QSystemTrayIcon.MessageIcon.Information,
                 1800,
             )

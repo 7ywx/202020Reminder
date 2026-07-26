@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from enum import Enum
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Any, Callable
 
 from .config import app_data_dir
+from .storage import atomic_write_json, backup_file_once, load_json_object
 
-STATS_SCHEMA_VERSION = 1
+STATS_SCHEMA_VERSION = 2
 STATS_RETENTION_DAYS = 365
 
 
@@ -200,16 +199,18 @@ class StatsRepository:
     def _load(self) -> None:
         if not self.path.exists():
             return
-        try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        payload = load_json_object(self.path)
+        if payload is None:
             return
-        if not isinstance(payload, dict) or payload.get("schema_version") != STATS_SCHEMA_VERSION:
+        migrated_payload = _migrate_payload(payload)
+        if migrated_payload is None:
             # The former schema held one aggregate day without hourly timestamps.
             # Product policy is to start the new history cleanly instead of inventing data.
+            backup_file_once(self.path, label="schema")
             self._dirty = True
             return
-        raw_days = payload.get("days")
+        self._dirty = migrated_payload is not payload
+        raw_days = migrated_payload.get("days")
         if not isinstance(raw_days, dict):
             return
         for raw_day, raw_stats in raw_days.items():
@@ -300,12 +301,7 @@ class StatsRepository:
             "days": {day.isoformat(): stats.to_dict() for day, stats in sorted(self._days.items())},
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        serialized = json.dumps(payload, ensure_ascii=False, indent=2)
-        with NamedTemporaryFile("w", encoding="utf-8", dir=self.path.parent, delete=False) as temp_file:
-            temp_file.write(serialized)
-            temp_file.write("\n")
-            temp_path = Path(temp_file.name)
-        temp_path.replace(self.path)
+        atomic_write_json(self.path, payload)
         self._dirty = False
 
 
@@ -315,3 +311,17 @@ def _clamp_int(value: Any, low: int, high: int, fallback: int) -> int:
     except (TypeError, ValueError):
         return fallback
     return min(max(number, low), high)
+
+
+def _migrate_payload(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Upgrade known schemas in memory; return None for unsafe/unknown shapes."""
+
+    version = payload.get("schema_version")
+    if version == STATS_SCHEMA_VERSION:
+        return payload
+    if version == 1 and isinstance(payload.get("days"), dict):
+        return {
+            "schema_version": STATS_SCHEMA_VERSION,
+            "days": payload["days"],
+        }
+    return None

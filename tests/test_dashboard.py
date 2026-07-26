@@ -21,8 +21,8 @@ class _TrayStub:
 
 
 class _ControllerStub:
-    def __init__(self, repository: StatsRepository) -> None:
-        self.settings = Settings()
+    def __init__(self, repository: StatsRepository, settings: Settings | None = None) -> None:
+        self.settings = settings or Settings()
         self.stats_repository = repository
         self.is_started = False
         self.is_paused = True
@@ -41,7 +41,8 @@ class _ControllerStub:
     def request_break(self, *, manual: bool = False) -> None:
         del manual
 
-    def reset_work_timer(self) -> None:
+    def reset_work_timer(self, *, start: bool = True) -> None:
+        del start
         pass
 
 
@@ -101,6 +102,20 @@ def test_dashboard_renders_recorded_stats_and_empty_history(tmp_path) -> None:
     dialog.navigate_period(-1)
     assert dialog.empty_label.isHidden() is False
     assert dialog.cards["completed"].value_label.text() == "0次"
+
+    dialog.deleteLater()
+    app.processEvents()
+
+
+def test_dashboard_supports_english_ui(tmp_path) -> None:
+    app = _application()
+    controller = _ControllerStub(StatsRepository(tmp_path / "stats.json"), Settings(language="en"))
+    dialog = DashboardDialog(controller)
+    dialog.refresh(force_statistics=True)
+
+    assert dialog.status_label.text() == "Not started"
+    assert dialog.cards["completed"].title_label.text() == "Completed breaks"
+    assert dialog.current_button.text() == "Today"
 
     dialog.deleteLater()
     app.processEvents()

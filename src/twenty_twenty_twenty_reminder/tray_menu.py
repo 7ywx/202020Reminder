@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .i18n import text
+
 
 @dataclass(frozen=True, slots=True)
 class TrayMenuState:
@@ -20,19 +22,20 @@ def resolve_tray_menu_state(
     is_started: bool,
     is_paused: bool,
     is_on_break: bool,
+    language: str = "zh_CN",
 ) -> TrayMenuState:
     """计算托盘菜单动作状态，避免测试时必须启动 Qt 窗口环境。"""
     if is_waiting_break_confirmation:
-        start_text = f"开始休息{break_seconds}秒"
+        start_text = text("start_break_seconds", language, seconds=break_seconds)
         start_enabled = True
     elif not is_started:
-        start_text = "开始"
+        start_text = text("start", language)
         start_enabled = True
     elif is_paused:
-        start_text = "继续"
+        start_text = text("continue", language)
         start_enabled = True
     else:
-        start_text = "正在计时"
+        start_text = text("running", language)
         start_enabled = False
 
     # 暂停状态下，“开始/恢复”动作已经承担继续计时的入口；这里禁用“暂停”动作，
@@ -42,7 +45,7 @@ def resolve_tray_menu_state(
     return TrayMenuState(
         start_text=start_text,
         start_enabled=start_enabled,
-        pause_text="暂停",
+        pause_text=text("pause", language),
         pause_enabled=pause_enabled,
         break_enabled=is_started and not is_on_break and not is_waiting_break_confirmation,
         reset_enabled=not is_on_break and not is_waiting_break_confirmation,

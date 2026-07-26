@@ -95,6 +95,27 @@ def test_legacy_schema_is_reset_instead_of_fabricating_hourly_data(tmp_path) -> 
     repository.flush()
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload == {"schema_version": STATS_SCHEMA_VERSION, "days": {}}
+    backups = list(tmp_path.glob("stats.json.schema-*.bak"))
+    assert len(backups) == 1
+
+
+def test_schema_one_history_is_migrated_without_losing_days(tmp_path) -> None:
+    path = tmp_path / "stats.json"
+    moment = datetime(2026, 7, 14, 10, 0)
+    original = StatsRepository(path, now_provider=lambda: moment)
+    original.record_outcome(BreakOutcome.COMPLETED, at=moment, rest_seconds=20)
+    original.flush()
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["schema_version"] = 1
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    migrated = StatsRepository(path, now_provider=lambda: moment)
+    assert migrated.day(moment.date()).completed_breaks == 1
+    migrated.flush()
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["schema_version"] == STATS_SCHEMA_VERSION
+    assert saved["days"] == payload["days"]
 
 
 def test_corrupt_json_falls_back_to_empty_history(tmp_path) -> None:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "202020Reminder"
-version = "0.4.2"
+version = "0.5.0"
 description = "A tiny Windows tray app that protects your eyes with the 20-20-20 rule."
 readme = "README.md"
 requires-python = ">=3.10"

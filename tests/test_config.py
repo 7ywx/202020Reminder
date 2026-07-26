@@ -10,13 +10,19 @@ def test_settings_clamps_invalid_values() -> None:
             "work_minutes": -10,
             "break_seconds": "bad",
             "snooze_minutes": 99,
+            "idle_minutes": 999,
             "distance_text": "",
+            "theme": "neon",
+            "language": "xx",
         }
     )
     assert settings.work_minutes == 1
     assert settings.break_seconds == 20
     assert settings.snooze_minutes == 10
+    assert settings.idle_minutes == 60
     assert settings.distance_text == "20英尺/约6米以外"
+    assert settings.theme == "system"
+    assert settings.language == "zh_CN"
 
 
 def test_settings_keeps_at_least_one_visual_reminder() -> None:
@@ -28,6 +34,20 @@ def test_settings_keeps_at_least_one_visual_reminder() -> None:
         }
     )
     assert settings.enable_popup is True
+
+
+def test_settings_does_not_treat_non_empty_strings_as_true() -> None:
+    settings = Settings.from_dict(
+        {
+            "enable_sound": "false",
+            "enable_notifications": "true",
+            "enable_popup": False,
+        }
+    )
+
+    assert settings.enable_sound is True
+    assert settings.enable_notifications is True
+    assert settings.enable_popup is False
 
 
 def test_default_starts_waiting_for_user() -> None:
@@ -50,6 +70,20 @@ def test_settings_save_uses_readable_json(tmp_path, monkeypatch) -> None:
     assert loaded.break_seconds == 30
     assert loaded.snooze_minutes == 3
     assert loaded.start_on_boot is True
+
+
+def test_corrupt_settings_are_backed_up_once(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    settings_path = tmp_path / "202020Reminder" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text("{not-json", encoding="utf-8")
+
+    assert load_settings() == Settings()
+    assert load_settings() == Settings()
+
+    backups = list(settings_path.parent.glob("settings.json.corrupt-*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "{not-json"
 
 
 def test_reminder_clock_uses_deadline_time() -> None:
