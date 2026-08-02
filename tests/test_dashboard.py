@@ -31,19 +31,40 @@ class _ControllerStub:
         self.work_remaining = self.settings.work_minutes * 60
         self.break_remaining = self.settings.break_seconds
         self.tray = _TrayStub()
+        self.is_checking_for_updates = False
+        self.start_calls = 0
+        self.pause_calls = 0
+        self.break_calls = 0
+        self.reset_calls = 0
+        self.settings_parent = None
+        self.update_parent = None
+        self.diagnostics_parent = None
+        self.about_parent = None
 
     def start_or_resume(self) -> None:
-        pass
+        self.start_calls += 1
 
     def toggle_pause(self) -> None:
-        pass
+        self.pause_calls += 1
 
     def request_break(self, *, manual: bool = False) -> None:
-        del manual
+        if manual:
+            self.break_calls += 1
 
-    def reset_work_timer(self, *, start: bool = True) -> None:
-        del start
-        pass
+    def reset_work_timer_preserving_state(self) -> None:
+        self.reset_calls += 1
+
+    def open_settings(self, parent=None) -> None:
+        self.settings_parent = parent
+
+    def check_for_updates(self, parent=None) -> None:
+        self.update_parent = parent
+
+    def export_diagnostics(self, parent=None) -> None:
+        self.diagnostics_parent = parent
+
+    def show_about(self, parent=None) -> None:
+        self.about_parent = parent
 
 
 def _application() -> QApplication:
@@ -118,4 +139,98 @@ def test_dashboard_supports_english_ui(tmp_path) -> None:
     assert dialog.current_button.text() == "Today"
 
     dialog.deleteLater()
+    app.processEvents()
+
+
+def test_dashboard_primary_action_matches_timer_state(tmp_path) -> None:
+    app = _application()
+    controller = _ControllerStub(StatsRepository(tmp_path / "stats.json"))
+    dialog = DashboardDialog(controller)
+
+    dialog.refresh()
+    assert dialog.start_button.text() == "开始计时"
+    assert dialog.break_now_button.isEnabled() is False
+    assert dialog.reset_button.isEnabled() is False
+    dialog.start_button.click()
+    assert controller.start_calls == 1
+
+    controller.is_started = True
+    controller.is_paused = False
+    dialog.refresh()
+    assert dialog.start_button.text() == "暂停计时"
+    assert dialog.break_now_button.isEnabled() is True
+    assert dialog.reset_button.isEnabled() is True
+    dialog.start_button.click()
+    assert controller.pause_calls == 1
+
+    controller.is_paused = True
+    dialog.refresh()
+    assert dialog.start_button.text() == "继续计时"
+    dialog.start_button.click()
+    assert controller.start_calls == 2
+    dialog.reset_button.click()
+    assert controller.reset_calls == 1
+
+    controller.is_paused = False
+    controller.is_waiting_break_confirmation = True
+    dialog.refresh()
+    assert dialog.start_button.text() == "开始休息20秒"
+    assert dialog.break_now_button.isEnabled() is False
+    assert dialog.reset_button.isEnabled() is False
+
+    controller.is_waiting_break_confirmation = False
+    controller.is_on_break = True
+    dialog.refresh()
+    assert dialog.start_button.text() == "休息中"
+    assert dialog.start_button.isEnabled() is False
+
+    dialog.deleteLater()
+    app.processEvents()
+
+
+def test_dashboard_exposes_settings_and_low_frequency_more_menu(tmp_path) -> None:
+    app = _application()
+    controller = _ControllerStub(StatsRepository(tmp_path / "stats.json"))
+    dialog = DashboardDialog(controller)
+
+    assert dialog.settings_button.text() == "设置"
+    assert dialog.more_button.text() == "更多"
+    assert dialog.update_action.text() == "检查更新"
+    assert dialog.diagnostics_action.text() == "导出诊断信息"
+    assert dialog.about_action.text() == "关于"
+
+    dialog.settings_button.click()
+    dialog.update_action.trigger()
+    dialog.diagnostics_action.trigger()
+    dialog.about_action.trigger()
+
+    assert controller.settings_parent is dialog
+    assert controller.update_parent is dialog
+    assert controller.diagnostics_parent is dialog
+    assert controller.about_parent is dialog
+
+    dialog.set_update_checking(True)
+    assert dialog.update_action.text() == "正在检查…"
+    assert dialog.update_action.isEnabled() is False
+
+    dialog.deleteLater()
+    app.processEvents()
+
+
+def test_dashboard_view_state_round_trips_for_language_rebuild(tmp_path) -> None:
+    app = _application()
+    dialog = DashboardDialog(_ControllerStub(StatsRepository(tmp_path / "stats.json")))
+    dialog.navigate_period(-1)
+    dialog.set_mode("week")
+    state = dialog.view_state()
+
+    restored = DashboardDialog(_ControllerStub(StatsRepository(tmp_path / "other-stats.json")))
+    restored.restore_view_state(state)
+
+    assert restored.mode == "week"
+    assert restored.selected_day == state[1]
+    assert restored.selected_week_start == state[2]
+
+    dialog.deleteLater()
+    restored.deleteLater()
     app.processEvents()

@@ -16,6 +16,9 @@ _MESSAGES: dict[str, tuple[str, str]] = {
     "reset_timer": ("重置计时", "Reset timer"),
     "dashboard": ("控制面板/今日统计", "Dashboard / today"),
     "settings": ("设置", "Settings"),
+    "save": ("保存", "Save"),
+    "cancel": ("取消", "Cancel"),
+    "more": ("更多", "More"),
     "diagnostics": ("导出诊断信息", "Export diagnostics"),
     "about": ("关于", "About"),
     "quit": ("退出", "Quit"),
@@ -89,6 +92,9 @@ _MESSAGES: dict[str, tuple[str, str]] = {
     ),
     "continue": ("继续", "Resume"),
     "running": ("正在计时", "Running"),
+    "start_timer": ("开始计时", "Start timer"),
+    "pause_timer": ("暂停计时", "Pause timer"),
+    "resume_timer": ("继续计时", "Resume timer"),
     "start_break_seconds": ("开始休息{seconds}秒", "Start {seconds}s break"),
     "prompt_title": ("用眼时间到了，准备休息一下", "Time to rest your eyes"),
     "prompt_tip": (
@@ -209,6 +215,41 @@ _MESSAGES: dict[str, tuple[str, str]] = {
         "控制面板已隐藏到托盘，计时会继续运行。",
         "Dashboard hidden to the tray; the timer keeps running.",
     ),
+    "check_updates": ("检查更新", "Check for updates"),
+    "checking_updates": ("正在检查…", "Checking…"),
+    "update_title": ("检查更新", "Check for updates"),
+    "update_available": (
+        "发现新版本 {latest}（当前版本 {current}）。",
+        "Version {latest} is available (current: {current}).",
+    ),
+    "update_current": (
+        "当前版本 {current} 已是最新版。",
+        "Version {current} is up to date.",
+    ),
+    "update_development": (
+        "当前版本 {current} 高于最新正式版 {latest}，正在使用开发版。",
+        "Version {current} is newer than the latest release {latest}; this is a development build.",
+    ),
+    "update_failed_network": (
+        "无法连接 GitHub，请检查网络后重试。",
+        "Could not reach GitHub. Check your connection and try again.",
+    ),
+    "update_failed_rate_limit": (
+        "GitHub 暂时限制了检查请求，请稍后再试。",
+        "GitHub temporarily rate-limited update checks. Try again later.",
+    ),
+    "update_failed_not_found": (
+        "暂未找到可用的正式发布版本。",
+        "No published release is available yet.",
+    ),
+    "update_failed_invalid": (
+        "GitHub 返回的版本信息无法识别，请稍后再试。",
+        "GitHub returned update information that could not be understood.",
+    ),
+    "open_download_page": ("打开下载页", "Open download page"),
+    "later": ("稍后", "Later"),
+    "settings_tooltip": ("打开应用设置", "Open application settings"),
+    "more_tooltip": ("更多应用工具", "More application tools"),
 }
 
 

@@ -49,6 +49,26 @@ def test_reset_actions_always_restart_instead_of_consuming_qt_checked_flag(tmp_p
         controller.shutdown()
 
 
+def test_preserving_reset_keeps_paused_state_and_does_not_start_initial_timer(tmp_path, monkeypatch) -> None:
+    controller = _controller(tmp_path, monkeypatch)
+    try:
+        controller.toggle_pause()
+        assert controller.flow_state is FlowState.PAUSED
+
+        controller.reset_work_timer_preserving_state()
+
+        assert controller.flow_state is FlowState.PAUSED
+        assert controller.work_clock.is_running is False
+        assert controller.work_timer.isActive() is False
+
+        controller.flow_state = FlowState.NOT_STARTED
+        controller.reset_work_timer_preserving_state()
+        assert controller.flow_state is FlowState.NOT_STARTED
+        assert controller.work_timer.isActive() is False
+    finally:
+        controller.shutdown()
+
+
 def test_idle_pause_and_activity_resume_preserve_remaining_time(tmp_path, monkeypatch) -> None:
     controller = _controller(tmp_path, monkeypatch)
     try:

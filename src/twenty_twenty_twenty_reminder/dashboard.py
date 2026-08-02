@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPushButton,
     QProgressBar,
     QScrollArea,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QStyle,
     QSystemTrayIcon,
+    QToolButton,
     QToolTip,
     QVBoxLayout,
     QWidget,
@@ -28,7 +30,7 @@ from PySide6.QtWidgets import (
 from .constants import APP_DISPLAY_NAME, APP_VERSION, format_mmss
 from .i18n import text
 from .stats import DailyStats, HourlyStats, PeriodStats
-from .theme import apply_widget_theme, is_dark_theme
+from .theme import is_dark_theme, theme_tokens
 
 if TYPE_CHECKING:
     from .app import EyeBreakController
@@ -124,9 +126,10 @@ class OutcomeTimelineWidget(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802, ANN001
         del event
+        colors = theme_tokens(dark=self.dark_mode)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor("#111827" if self.dark_mode else "#ffffff"))
+        painter.fillRect(self.rect(), QColor(colors.surface))
 
         left = 72.0
         right = 18.0
@@ -141,9 +144,9 @@ class OutcomeTimelineWidget(QWidget):
         painter.setFont(QFont(self.font().family(), 9))
         for row_index, (label, color, getter) in enumerate(rows):
             y = row_height * (row_index + 0.5)
-            painter.setPen(QColor("#94a3b8") if self.dark_mode else MUTED)
+            painter.setPen(QColor(colors.text_muted))
             painter.drawText(QRectF(10, y - 10, 52, 20), Qt.AlignmentFlag.AlignVCenter, label)
-            painter.setPen(QPen(QColor("#334155") if self.dark_mode else GRID, 1, Qt.PenStyle.DotLine))
+            painter.setPen(QPen(QColor(colors.border), 1, Qt.PenStyle.DotLine))
             painter.drawLine(QPointF(left, y), QPointF(left + width, y))
             for hour_index, hour in enumerate(self.hours):
                 count = getter(hour)
@@ -155,7 +158,7 @@ class OutcomeTimelineWidget(QWidget):
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(color)
                 painter.drawRoundedRect(badge, 8, 8)
-                painter.setPen(QColor("#ffffff"))
+                painter.setPen(QColor(colors.on_accent))
                 painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(count))
 
 
@@ -183,7 +186,8 @@ class DailyUsageChart(QWidget):
             return
         self.dark_mode = enabled
         self.timeline.set_dark_mode(enabled)
-        self.chart_view.setStyleSheet(f"background: {'#111827' if enabled else '#ffffff'}; border: 0;")
+        colors = theme_tokens(dark=enabled)
+        self.chart_view.setStyleSheet(f"background: {colors.surface}; border: 0;")
         self.set_data(self._hours)
 
     def set_data(self, hours: list[HourlyStats]) -> None:
@@ -198,9 +202,10 @@ class DailyUsageChart(QWidget):
         series.append(focus_set)
         series.setBarWidth(0.72)
 
-        surface = QColor("#111827" if self.dark_mode else "#ffffff")
-        muted = QColor("#94a3b8") if self.dark_mode else MUTED
-        grid = QColor("#334155") if self.dark_mode else GRID
+        colors = theme_tokens(dark=self.dark_mode)
+        surface = QColor(colors.surface)
+        muted = QColor(colors.text_muted)
+        grid = QColor(colors.border)
         chart = QChart()
         chart.addSeries(series)
         chart.setBackgroundVisible(True)
@@ -275,14 +280,16 @@ class WeeklyCompletionChart(QChartView):
         if self.dark_mode == enabled:
             return
         self.dark_mode = enabled
-        self.setStyleSheet(f"background: {'#111827' if enabled else '#ffffff'}; border: 0;")
+        colors = theme_tokens(dark=enabled)
+        self.setStyleSheet(f"background: {colors.surface}; border: 0;")
         self.set_data(self._days)
 
     def set_data(self, days: tuple[DailyStats, ...]) -> None:
         self._days = days
-        surface = QColor("#111827" if self.dark_mode else "#ffffff")
-        muted = QColor("#94a3b8") if self.dark_mode else MUTED
-        grid = QColor("#334155") if self.dark_mode else GRID
+        colors = theme_tokens(dark=self.dark_mode)
+        surface = QColor(colors.surface)
+        muted = QColor(colors.text_muted)
+        grid = QColor(colors.border)
         completed_set = QBarSet("Completed" if self.language == "en" else "完成次数")
         completed_set.append([day.completed_breaks for day in days])
         completed_set.setColor(BLUE)
@@ -391,12 +398,9 @@ class WeeklyCompletionChart(QChartView):
 class StatCard(QFrame):
     def __init__(self, title: str, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.accent = accent
         self.setObjectName("statCard")
         self.setMinimumHeight(96)
-        self.setStyleSheet(
-            f"QFrame#statCard {{ background: #ffffff; border: 1px solid #dfe7f1; "
-            f"border-left: 4px solid {accent}; border-radius: 12px; }}"
-        )
         self.title_label = QLabel(title)
         self.title_label.setObjectName("cardTitle")
         self.value_label = QLabel("--")
@@ -415,6 +419,13 @@ class StatCard(QFrame):
     def set_content(self, value: str, note: str) -> None:
         self.value_label.setText(value)
         self.note_label.setText(note)
+
+    def apply_theme(self, *, dark: bool) -> None:
+        colors = theme_tokens(dark=dark)
+        self.setStyleSheet(
+            f"QFrame#statCard {{ background: {colors.surface}; border: 1px solid {colors.border}; "
+            f"border-left: 4px solid {self.accent}; border-radius: 12px; }}"
+        )
 
 
 class DashboardDialog(QDialog):
@@ -438,8 +449,6 @@ class DashboardDialog(QDialog):
             | Qt.WindowType.WindowMinimizeButtonHint
             | Qt.WindowType.WindowCloseButtonHint
         )
-        self.setStyleSheet(self._style_sheet())
-
         self._build_ui()
         self.apply_theme()
         self.refresh_timer = QTimer(self)
@@ -449,40 +458,47 @@ class DashboardDialog(QDialog):
         self.refresh(force_statistics=True)
 
     @staticmethod
-    def _style_sheet() -> str:
-        return """
-            QDialog { background: #f4f7fb; color: #0f2344; }
-            QWidget#dashboardContent { background: #f4f7fb; }
-            QLabel#pageTitle { font-size: 25px; font-weight: 800; color: #0b1f3a; }
-            QLabel#pageSubtitle, QLabel#countdownTitle { font-size: 13px; color: #64748b; }
-            QLabel#countdownValue { font-size: 52px; font-weight: 900; color: #071d3d; }
-            QLabel#statusPill { padding: 7px 13px; border-radius: 13px; background: #e8f8ef; color: #15804f; font-weight: 700; }
-            QLabel#nextLabel { color: #475569; }
-            QFrame#insightCard { background: #f7fbff; border: 1px solid #cfe1fb; border-left: 4px solid #1677ff; border-radius: 12px; }
-            QLabel#insightTitle { font-size: 15px; font-weight: 700; color: #17345f; }
-            QLabel#insightDetail { color: #64748b; }
-            QPushButton { min-height: 34px; padding: 0 14px; border: 1px solid #ccd7e6; border-radius: 8px; background: #ffffff; color: #17345f; }
-            QPushButton:hover { border-color: #82b4f7; background: #f7fbff; }
-            QPushButton:disabled { color: #a5b2c3; background: #f5f7fa; }
-            QPushButton#segmentButton { min-width: 70px; border-radius: 8px; font-weight: 700; }
-            QPushButton#segmentButton:checked { color: #ffffff; background: #1677ff; border-color: #1677ff; }
-            QPushButton#primaryButton { color: #ffffff; background: #1677ff; border-color: #1677ff; font-weight: 700; }
-            QPushButton#primaryButton:hover { background: #0c68e9; }
-            QFrame#chartCard { background: #ffffff; border: 1px solid #dfe7f1; border-radius: 14px; }
-            QLabel#chartTitle { font-size: 17px; font-weight: 750; color: #17345f; }
-            QLabel#dateLabel { font-size: 14px; font-weight: 700; color: #17345f; }
-            QLabel#emptyLabel { padding: 7px 10px; border-radius: 7px; background: #f8fafc; color: #64748b; }
-            QLabel#cardTitle { color: #64748b; font-size: 12px; }
-            QLabel#cardValue { color: #0b1f3a; font-size: 21px; font-weight: 800; }
-            QLabel#cardNote { color: #64748b; font-size: 11px; }
-            QProgressBar { min-height: 8px; max-height: 8px; border: 0; border-radius: 4px; background: #dfe6ef; }
-            QProgressBar::chunk { border-radius: 4px; background: #1677ff; }
-            QScrollArea { border: 0; background: transparent; }
+    def _style_sheet(*, dark: bool) -> str:
+        colors = theme_tokens(dark=dark)
+        return f"""
+            QDialog {{ background: {colors.window}; color: {colors.text}; }}
+            QWidget#dashboardContent {{ background: {colors.window}; }}
+            QWidget#actionBar {{ background: {colors.surface}; border-top: 1px solid {colors.border}; }}
+            QLabel#pageTitle {{ font-size: 25px; font-weight: 800; color: {colors.text_strong}; }}
+            QLabel#pageSubtitle, QLabel#countdownTitle {{ font-size: 13px; color: {colors.text_muted}; }}
+            QLabel#countdownValue {{ font-size: 52px; font-weight: 900; color: {colors.text_strong}; }}
+            QLabel#statusPill {{ padding: 7px 13px; border-radius: 13px; background: {colors.success_surface}; color: {colors.success_text}; font-weight: 700; }}
+            QLabel#nextLabel {{ color: {colors.text_muted}; }}
+            QFrame#insightCard {{ background: {colors.surface_alt}; border: 1px solid {colors.border}; border-left: 4px solid {colors.accent}; border-radius: 12px; }}
+            QLabel#insightTitle {{ font-size: 15px; font-weight: 700; color: {colors.text}; }}
+            QLabel#insightDetail {{ color: {colors.text_muted}; }}
+            QPushButton, QToolButton {{ min-height: 34px; padding: 0 14px; border: 1px solid {colors.border_strong}; border-radius: 8px; background: {colors.surface}; color: {colors.text}; }}
+            QPushButton:hover, QToolButton:hover {{ border-color: {colors.accent_hover}; background: {colors.surface_hover}; }}
+            QPushButton:focus, QToolButton:focus {{ border: 2px solid {colors.accent}; }}
+            QPushButton:disabled, QToolButton:disabled {{ color: {colors.text_disabled}; background: {colors.surface_alt}; border-color: {colors.border}; }}
+            QPushButton#segmentButton {{ min-width: 70px; border-radius: 8px; font-weight: 700; }}
+            QPushButton#segmentButton:checked {{ color: {colors.on_accent}; background: {colors.accent}; border-color: {colors.accent}; }}
+            QPushButton#primaryButton {{ color: {colors.on_accent}; background: {colors.accent}; border-color: {colors.accent}; font-weight: 700; }}
+            QPushButton#primaryButton:hover {{ background: {colors.accent_hover}; border-color: {colors.accent_hover}; }}
+            QPushButton#primaryButton:pressed {{ background: {colors.accent_pressed}; }}
+            QFrame#chartCard {{ background: {colors.surface}; border: 1px solid {colors.border}; border-radius: 14px; }}
+            QFrame#actionSeparator {{ color: {colors.border}; background: {colors.border}; max-width: 1px; }}
+            QLabel#chartTitle {{ font-size: 17px; font-weight: 750; color: {colors.text}; }}
+            QLabel#dateLabel {{ font-size: 14px; font-weight: 700; color: {colors.text}; }}
+            QLabel#emptyLabel {{ padding: 7px 10px; border-radius: 7px; background: {colors.surface_alt}; color: {colors.text_muted}; }}
+            QLabel#cardTitle {{ color: {colors.text_muted}; font-size: 12px; }}
+            QLabel#cardValue {{ color: {colors.text_strong}; font-size: 21px; font-weight: 800; }}
+            QLabel#cardNote {{ color: {colors.text_muted}; font-size: 11px; }}
+            QProgressBar {{ min-height: 8px; max-height: 8px; border: 0; border-radius: 4px; background: {colors.border}; }}
+            QProgressBar::chunk {{ border-radius: 4px; background: {colors.accent}; }}
+            QScrollArea {{ border: 0; background: transparent; }}
         """
 
     def apply_theme(self) -> None:
         dark = is_dark_theme(self.controller.settings.theme)
-        apply_widget_theme(self, dark=dark)
+        self.setStyleSheet(self._style_sheet(dark=dark))
+        for card in self.cards.values():
+            card.apply_theme(dark=dark)
         self.daily_chart.set_dark_mode(dark)
         self.weekly_chart.set_dark_mode(dark)
 
@@ -635,34 +651,103 @@ class DashboardDialog(QDialog):
 
         self.start_button = QPushButton(self._t("start"))
         self.start_button.setObjectName("primaryButton")
-        self.pause_button = QPushButton(self._t("pause"))
         self.break_now_button = QPushButton(self._t("break_now"))
         self.reset_button = QPushButton(self._t("reset_timer"))
-        minimize_button = QPushButton(self._t("minimize"))
-        close_button = QPushButton(self._t("hide_to_tray"))
-        self.start_button.clicked.connect(self.controller.start_or_resume)
-        self.pause_button.clicked.connect(self.controller.toggle_pause)
-        self.break_now_button.clicked.connect(lambda: self.controller.request_break(manual=True))
-        self.reset_button.clicked.connect(lambda: self.controller.reset_work_timer(start=True))
-        minimize_button.clicked.connect(self.showMinimized)
-        close_button.clicked.connect(self.close)
+        self.settings_button = QPushButton(self._t("settings"))
+        self.more_button = QToolButton()
+        self.more_button.setText(self._t("more"))
+        self.more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.close_button = QPushButton(self._t("hide_to_tray"))
 
-        actions = QHBoxLayout()
+        self.start_button.clicked.connect(self._activate_primary_action)
+        self.break_now_button.clicked.connect(lambda _checked=False: self.controller.request_break(manual=True))
+        self.reset_button.clicked.connect(lambda _checked=False: self.controller.reset_work_timer_preserving_state())
+        self.settings_button.clicked.connect(lambda _checked=False: self.controller.open_settings(self))
+        self.close_button.clicked.connect(self.close)
+
+        self.settings_button.setToolTip(self._t("settings_tooltip"))
+        self.settings_button.setAccessibleName(self._t("settings_tooltip"))
+        self.more_button.setToolTip(self._t("more_tooltip"))
+        self.more_button.setAccessibleName(self._t("more_tooltip"))
+        self.close_button.setAccessibleName(self._t("hide_to_tray"))
+
+        self.more_menu = QMenu(self.more_button)
+        self.update_action = self.more_menu.addAction(self._t("check_updates"))
+        self.update_action.setToolTip(self._t("check_updates"))
+        self.update_action.triggered.connect(lambda _checked=False: self.controller.check_for_updates(self))
+        self.diagnostics_action = self.more_menu.addAction(self._t("diagnostics"))
+        self.diagnostics_action.setToolTip(self._t("diagnostics"))
+        self.diagnostics_action.triggered.connect(lambda _checked=False: self.controller.export_diagnostics(self))
+        self.more_menu.addSeparator()
+        self.about_action = self.more_menu.addAction(self._t("about"))
+        self.about_action.setToolTip(self._t("about"))
+        self.about_action.triggered.connect(lambda _checked=False: self.controller.show_about(self))
+        self.more_button.setMenu(self.more_menu)
+
+        action_separator = QFrame()
+        action_separator.setObjectName("actionSeparator")
+        action_separator.setFrameShape(QFrame.Shape.VLine)
+        action_separator.setFrameShadow(QFrame.Shadow.Plain)
+
+        action_bar = QWidget()
+        action_bar.setObjectName("actionBar")
+        actions = QHBoxLayout(action_bar)
         actions.setContentsMargins(14, 10, 14, 10)
         actions.setSpacing(10)
         actions.addWidget(self.start_button, 1)
-        actions.addWidget(self.pause_button, 1)
         actions.addWidget(self.break_now_button, 1)
         actions.addWidget(self.reset_button, 1)
         actions.addStretch(1)
-        actions.addWidget(minimize_button)
-        actions.addWidget(close_button)
+        actions.addWidget(action_separator)
+        actions.addWidget(self.settings_button)
+        actions.addWidget(self.more_button)
+        actions.addWidget(self.close_button)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         root.addWidget(scroll, 1)
-        root.addLayout(actions)
+        root.addWidget(action_bar)
+
+        # 显式固定底栏键盘顺序，窗口内容变化或以后插入新控件时，Tab 导航仍按
+        # “计时主操作 → 次操作 → 工具组”前进，不会突然跳进图表内部。
+        QWidget.setTabOrder(self.start_button, self.break_now_button)
+        QWidget.setTabOrder(self.break_now_button, self.reset_button)
+        QWidget.setTabOrder(self.reset_button, self.settings_button)
+        QWidget.setTabOrder(self.settings_button, self.more_button)
+        QWidget.setTabOrder(self.more_button, self.close_button)
+
+        self.set_update_checking(self.controller.is_checking_for_updates)
+
+    def _activate_primary_action(self) -> None:
+        """让主按钮始终表示用户下一步可执行的计时动作。"""
+
+        if self.controller.is_on_break:
+            return
+        if self.controller.is_waiting_break_confirmation or not self.controller.is_started or self.controller.is_paused:
+            self.controller.start_or_resume()
+        else:
+            self.controller.toggle_pause()
+
+    def set_update_checking(self, checking: bool) -> None:
+        self.update_action.setText(self._t("checking_updates" if checking else "check_updates"))
+        self.update_action.setEnabled(not checking)
+
+    def view_state(self) -> tuple[str, date, date]:
+        """保存语言切换前的统计导航状态，避免重建窗口后跳回今天。"""
+
+        return (self.mode, self.selected_day, self.selected_week_start)
+
+    def restore_view_state(self, state: tuple[str, date, date]) -> None:
+        mode, selected_day, selected_week_start = state
+        self.mode = mode if mode in {"day", "week"} else "day"
+        self.selected_day = min(selected_day, date.today())
+        current_week = date.today() - timedelta(days=date.today().weekday())
+        self.selected_week_start = min(selected_week_start, current_week)
+        self.day_button.setChecked(self.mode == "day")
+        self.week_button.setChecked(self.mode == "week")
+        self.chart_stack.setCurrentIndex(0 if self.mode == "day" else 1)
+        self.refresh(force_statistics=True)
 
     def set_mode(self, mode: str) -> None:
         if mode not in {"day", "week"} or self.mode == mode:
@@ -903,8 +988,8 @@ class DashboardDialog(QDialog):
             progress_value = progress_total - max(0, self.controller.break_remaining)
             start_text = self._t("resting_button")
             start_enabled = False
-            pause_enabled = False
             break_enabled = False
+            reset_enabled = False
         elif self.controller.is_waiting_break_confirmation:
             status = self._t("status_waiting")
             next_step = self._t("next_waiting")
@@ -914,8 +999,8 @@ class DashboardDialog(QDialog):
             progress_value = progress_total
             start_text = self._t("start_break_seconds", seconds=break_total)
             start_enabled = True
-            pause_enabled = False
             break_enabled = False
+            reset_enabled = False
         elif not self.controller.is_started:
             status = self._t("status_not_started")
             next_step = self._t("next_not_started", minutes=self.controller.settings.work_minutes)
@@ -923,10 +1008,10 @@ class DashboardDialog(QDialog):
             countdown_text = format_mmss(work_total)
             progress_total = max(1, work_total)
             progress_value = 0
-            start_text = self._t("start")
+            start_text = self._t("start_timer")
             start_enabled = True
-            pause_enabled = False
             break_enabled = False
+            reset_enabled = False
         elif self.controller.is_paused:
             status = self._t("status_paused")
             next_step = self._t("next_paused", time=format_mmss(self.controller.work_remaining))
@@ -934,10 +1019,10 @@ class DashboardDialog(QDialog):
             countdown_text = format_mmss(self.controller.work_remaining)
             progress_total = max(1, work_total)
             progress_value = progress_total - max(0, self.controller.work_remaining)
-            start_text = self._t("continue")
+            start_text = self._t("resume_timer")
             start_enabled = True
-            pause_enabled = False
             break_enabled = True
+            reset_enabled = True
         else:
             status = self._t("status_running")
             next_step = self._t("next_running", time=format_mmss(self.controller.work_remaining))
@@ -945,10 +1030,10 @@ class DashboardDialog(QDialog):
             countdown_text = format_mmss(self.controller.work_remaining)
             progress_total = max(1, work_total)
             progress_value = progress_total - max(0, self.controller.work_remaining)
-            start_text = self._t("running")
-            start_enabled = False
-            pause_enabled = True
+            start_text = self._t("pause_timer")
+            start_enabled = True
             break_enabled = True
+            reset_enabled = True
 
         self.status_label.setText(status)
         self.next_label.setText(next_step)
@@ -958,8 +1043,8 @@ class DashboardDialog(QDialog):
         self.countdown_bar.setValue(progress_value)
         self.start_button.setText(start_text)
         self.start_button.setEnabled(start_enabled)
-        self.pause_button.setEnabled(pause_enabled)
         self.break_now_button.setEnabled(break_enabled)
+        self.reset_button.setEnabled(reset_enabled)
         self._refresh_statistics(force=force_statistics)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802

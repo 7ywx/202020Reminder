@@ -4,14 +4,14 @@ import signal
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Qt, QTimer
-from PySide6.QtGui import QAction, QFont, QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon
+from PySide6.QtCore import QObject, QThread, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtGui import QAction, QDesktopServices, QFont, QIcon
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QStyle, QSystemTrayIcon, QWidget
 
 from .config import load_settings, save_settings
-from .constants import APP_DISPLAY_NAME, asset_path, format_mmss
-from .dashboard import DashboardDialog
+from .constants import APP_DISPLAY_NAME, APP_VERSION, asset_path, format_mmss
 from .diagnostics import export_diagnostics
 from .flow import FlowEvent, FlowState, can_transition, transition
 from .i18n import text
@@ -23,6 +23,24 @@ from .theme import apply_app_theme
 from .timer_state import ReminderClock
 from .tray_menu import resolve_tray_menu_state
 from .windows import BreakPromptWindow, BreakWindow, SettingsDialog
+
+if TYPE_CHECKING:
+    from .dashboard import DashboardDialog
+    from .update_checker import UpdateCheckResult
+
+
+class _UpdateCheckWorker(QObject):
+    """在后台线程执行联网检查，避免10秒网络超时冻结计时界面。"""
+
+    finished = Signal(object)
+
+    @Slot()
+    def run(self) -> None:
+        # 延迟导入保证应用启动路径不会为低频功能加载 urllib/json 等模块；同时保持
+        # 既有约束：启动时不加载 Dashboard、QtCharts 或 QtNetwork。
+        from .update_checker import check_latest_release
+
+        self.finished.emit(check_latest_release(APP_VERSION))
 
 
 class EyeBreakController(QObject):
@@ -46,6 +64,8 @@ class EyeBreakController(QObject):
         self.work_remaining = self.work_clock.remaining_seconds
         self.break_remaining = self.break_clock.remaining_seconds
         self.dashboard_dialog: DashboardDialog | None = None
+        self._update_thread: QThread | None = None
+        self._update_worker: _UpdateCheckWorker | None = None
 
         self.work_timer = QTimer(self)
         self.work_timer.setInterval(1000)
@@ -131,19 +151,20 @@ class EyeBreakController(QObject):
         self.start_break_action.triggered.connect(lambda: self.request_break(manual=True))
 
         self.reset_action = QAction(self._t("reset_timer"))
-        self.reset_action.triggered.connect(lambda: self.reset_work_timer(start=True))
+        self.reset_action.triggered.connect(lambda _checked=False: self.reset_work_timer_preserving_state())
 
         self.dashboard_action = QAction(self._t("dashboard"))
         self.dashboard_action.triggered.connect(self.open_dashboard)
 
         self.settings_action = QAction(self._t("settings"))
-        self.settings_action.triggered.connect(self.open_settings)
+        # QAction.triggered 会注入 checked 布尔值；显式丢弃它，避免被误当成父窗口。
+        self.settings_action.triggered.connect(lambda _checked=False: self.open_settings())
 
         self.about_action = QAction(self._t("about"))
-        self.about_action.triggered.connect(self.show_about)
+        self.about_action.triggered.connect(lambda _checked=False: self.show_about())
 
         self.diagnostics_action = QAction(self._t("diagnostics"))
-        self.diagnostics_action.triggered.connect(self.export_diagnostics)
+        self.diagnostics_action.triggered.connect(lambda _checked=False: self.export_diagnostics())
 
         self.quit_action = QAction(self._t("quit"))
         self.quit_action.triggered.connect(self.quit)
@@ -494,6 +515,13 @@ class EyeBreakController(QObject):
             self.work_timer.stop()
         self._refresh_menu()
 
+    def reset_work_timer_preserving_state(self) -> None:
+        """重置完整时长，但不把暂停状态或未开始状态悄悄变成运行状态。"""
+
+        if not self.is_started or self.is_on_break or self.is_waiting_break_confirmation:
+            return
+        self.reset_work_timer(start=not self.is_paused)
+
     def toggle_pause(self) -> None:
         if self.is_on_break or self.is_waiting_break_confirmation:
             return
@@ -611,12 +639,14 @@ class EyeBreakController(QObject):
         )
         self._refresh_menu()
 
-    def open_settings(self) -> None:
+    def open_settings(self, parent: QWidget | None = None) -> None:
         self.settings.start_on_boot = self._startup_enabled_from_registry(self.settings.start_on_boot)
-        dialog = SettingsDialog(self.settings)
+        dialog = SettingsDialog(self.settings, parent)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             next_settings = dialog.to_settings()
             language_changed = next_settings.language != self.settings.language
+            dashboard_state = self.dashboard_dialog.view_state() if self.dashboard_dialog is not None else None
+            dashboard_was_visible = self.dashboard_dialog is not None and self.dashboard_dialog.isVisible()
             startup_error = self._sync_startup_setting(next_settings.start_on_boot)
             if startup_error is not None:
                 next_settings.start_on_boot = self.settings.start_on_boot
@@ -629,9 +659,16 @@ class EyeBreakController(QObject):
             save_settings(self.settings)
             self._recreate_windows()
             if self.dashboard_dialog is not None and language_changed:
-                self.dashboard_dialog.hide()
-                self.dashboard_dialog.deleteLater()
+                old_dashboard = self.dashboard_dialog
                 self.dashboard_dialog = None
+                old_dashboard.hide()
+                old_dashboard.deleteLater()
+                # 语言相关文字分散在图表、统计卡片和工具提示中，重建比逐个刷新更可靠；
+                # 但必须恢复用户正在查看的日/周和日期，避免保存设置后视图跳回今天。
+                if dashboard_was_visible:
+                    self.open_dashboard()
+                    if self.dashboard_dialog is not None and dashboard_state is not None:
+                        self.dashboard_dialog.restore_view_state(dashboard_state)
             elif self.dashboard_dialog is not None:
                 self.dashboard_dialog.apply_theme()
             if not self.is_on_break and not self.is_waiting_break_confirmation:
@@ -694,23 +731,116 @@ class EyeBreakController(QObject):
 
     def open_dashboard(self) -> None:
         if self.dashboard_dialog is None:
-            self.dashboard_dialog = DashboardDialog(self)
-            self.dashboard_dialog.finished.connect(lambda *_args: setattr(self, "dashboard_dialog", None))
+            # QtCharts 是启动路径中最重的可选模块之一，必须等用户首次打开控制面板
+            # 再导入，避免本次新增工具菜单破坏既有的快速启动优化。
+            from .dashboard import DashboardDialog
+
+            dialog = DashboardDialog(self)
+            self.dashboard_dialog = dialog
+            dialog.finished.connect(lambda *_args, target=dialog: self._clear_dashboard_reference(target))
         self.dashboard_dialog.refresh()
         self.dashboard_dialog.show()
         self.dashboard_dialog.raise_()
         self.dashboard_dialog.activateWindow()
 
-    def show_about(self) -> None:
+    def _clear_dashboard_reference(self, dialog: "DashboardDialog") -> None:
+        # 语言切换可能在旧窗口销毁前创建新窗口，不能让旧窗口的 finished 信号清掉
+        # 新窗口引用，否则之后会重复创建控制面板。
+        if self.dashboard_dialog is dialog:
+            self.dashboard_dialog = None
+
+    @property
+    def is_checking_for_updates(self) -> bool:
+        return self._update_thread is not None and self._update_thread.isRunning()
+
+    def check_for_updates(self, parent: QWidget | None = None) -> None:
+        """只在用户明确点击后检查更新，绝不在启动阶段自动联网。"""
+
+        del parent
+        if self.is_checking_for_updates:
+            return
+        thread = QThread(self)
+        worker = _UpdateCheckWorker()
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._show_update_result)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(lambda target=thread: self._clear_update_thread(target))
+        thread.finished.connect(thread.deleteLater)
+        self._update_thread = thread
+        self._update_worker = worker
+        if self.dashboard_dialog is not None:
+            self.dashboard_dialog.set_update_checking(True)
+        thread.start()
+
+    @Slot(object)
+    def _show_update_result(self, result: "UpdateCheckResult") -> None:
+        from .update_checker import UpdateFailure, UpdateStatus
+
+        if self.dashboard_dialog is not None:
+            self.dashboard_dialog.set_update_checking(False)
+        parent = self.dashboard_dialog if self.dashboard_dialog is not None and self.dashboard_dialog.isVisible() else None
+        if result.status is UpdateStatus.UPDATE_AVAILABLE:
+            message_box = QMessageBox(parent)
+            message_box.setIcon(QMessageBox.Icon.Information)
+            message_box.setWindowTitle(self._t("update_title"))
+            message_box.setText(
+                self._t("update_available", current=result.current_version, latest=result.latest_version or "-")
+            )
+            open_button = message_box.addButton(
+                self._t("open_download_page"), QMessageBox.ButtonRole.AcceptRole
+            )
+            message_box.addButton(self._t("later"), QMessageBox.ButtonRole.RejectRole)
+            message_box.exec()
+            if message_box.clickedButton() is open_button and result.release_url is not None:
+                QDesktopServices.openUrl(QUrl(result.release_url))
+            return
+        if result.status is UpdateStatus.UP_TO_DATE:
+            QMessageBox.information(
+                parent,
+                self._t("update_title"),
+                self._t("update_current", current=result.current_version),
+            )
+            return
+        if result.status is UpdateStatus.DEVELOPMENT:
+            QMessageBox.information(
+                parent,
+                self._t("update_title"),
+                self._t(
+                    "update_development",
+                    current=result.current_version,
+                    latest=result.latest_version or "-",
+                ),
+            )
+            return
+        failure_keys = {
+            UpdateFailure.NETWORK: "update_failed_network",
+            UpdateFailure.RATE_LIMIT: "update_failed_rate_limit",
+            UpdateFailure.NOT_FOUND: "update_failed_not_found",
+            UpdateFailure.INVALID_RESPONSE: "update_failed_invalid",
+        }
+        QMessageBox.warning(
+            parent,
+            self._t("update_title"),
+            self._t(failure_keys.get(result.failure, "update_failed_invalid")),
+        )
+
+    def _clear_update_thread(self, thread: QThread) -> None:
+        if self._update_thread is thread:
+            self._update_thread = None
+            self._update_worker = None
+
+    def show_about(self, parent: QWidget | None = None) -> None:
         QMessageBox.about(
-            None,
+            parent,
             self._t("about_title"),
             self._t("about_text"),
         )
 
-    def export_diagnostics(self) -> None:
+    def export_diagnostics(self, parent: QWidget | None = None) -> None:
         selected_path, _selected_filter = QFileDialog.getSaveFileName(
-            None,
+            parent,
             self._t("export_title"),
             "202020Reminder-diagnostics.json",
             self._t("json_files"),
@@ -720,7 +850,7 @@ class EyeBreakController(QObject):
         try:
             export_diagnostics(self, Path(selected_path))
         except OSError as exc:
-            QMessageBox.warning(None, self._t("export_failed"), self._t("export_error", error=exc))
+            QMessageBox.warning(parent, self._t("export_failed"), self._t("export_error", error=exc))
             return
         self.tray.showMessage(
             APP_DISPLAY_NAME,
@@ -748,6 +878,11 @@ class EyeBreakController(QObject):
         self.work_timer.stop()
         self._hide_prompt_windows()
         self._hide_break_windows()
+        if self._update_thread is not None and self._update_thread.isRunning():
+            # Python 网络请求无法安全强制终止；最多等待既定10秒超时，避免 QThread
+            # 仍运行时被销毁导致进程崩溃。该等待只可能发生在用户主动检查后立即退出。
+            self._update_thread.quit()
+            self._update_thread.wait(10_500)
         self.tray.hide()
 
 
