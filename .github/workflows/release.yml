@@ -79,18 +79,21 @@ jobs:
         shell: pwsh
         run: .\scripts\build-windows.ps1
 
-      - name: Rename executable
+      - name: Package onedir build
         shell: pwsh
         run: |
           # 使用分支名或标签名标识文件来源，下载多个构建产物时不会互相混淆。
           New-Item -ItemType Directory -Force -Path release
-          Copy-Item -LiteralPath dist/202020Reminder.exe -Destination release/202020Reminder-${{ github.ref_name }}-windows-x64.exe
+          Compress-Archive `
+            -Path dist/202020Reminder/* `
+            -DestinationPath release/202020Reminder-${{ github.ref_name }}-windows-x64-onedir.zip `
+            -CompressionLevel Optimal
 
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:
           name: 202020Reminder-${{ github.ref_name }}-${{ github.run_number }}-windows-x64
-          path: release/202020Reminder-${{ github.ref_name }}-windows-x64.exe
+          path: release/202020Reminder-${{ github.ref_name }}-windows-x64-onedir.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -100,7 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $asset = "release/202020Reminder-${{ github.ref_name }}-windows-x64.exe"
+          $asset = "release/202020Reminder-${{ github.ref_name }}-windows-x64-onedir.zip"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
           "$hash  $(Split-Path -Leaf $asset)" | Set-Content -Encoding ascii "$asset.sha256"
 

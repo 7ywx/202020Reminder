@@ -51,7 +51,7 @@ uv run ruff check .
 Build a Windows executable:
 
 ```bash
-uv run pyinstaller --noconsole --onefile --name 202020Reminder --collect-data twenty_twenty_twenty_reminder scripts/run_202020reminder.py
+uv run python -m PyInstaller --noconfirm 202020Reminder.spec
 ```
 
 ## Pull request checklist

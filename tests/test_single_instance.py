@@ -5,13 +5,14 @@ from uuid import uuid4
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from twenty_twenty_twenty_reminder.single_instance import SingleInstanceGuard  # noqa: E402
 
 
 def test_second_instance_notifies_first() -> None:
-    app = QApplication.instance() or QApplication([])
+    _app = QApplication.instance() or QApplication([])
     server_name = f"202020Reminder-test-{uuid4()}"
     first = SingleInstanceGuard(server_name)
     second = SingleInstanceGuard(server_name)
@@ -21,8 +22,7 @@ def test_second_instance_notifies_first() -> None:
     try:
         assert first.acquire()
         assert second.acquire() is False
-        for _ in range(5):
-            app.processEvents()
+        QTest.qWait(150)
         assert activations == [True]
     finally:
         second.close()

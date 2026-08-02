@@ -26,7 +26,8 @@ function Invoke-CheckedCommand {
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $specPath = Join-Path $projectRoot "202020Reminder.spec"
-$outputPath = Join-Path $projectRoot "dist\202020Reminder.exe"
+$outputDir = Join-Path $projectRoot "dist\202020Reminder"
+$outputPath = Join-Path $outputDir "202020Reminder.exe"
 
 $uvCommand = Get-Command "uv" -ErrorAction SilentlyContinue
 
@@ -81,13 +82,17 @@ try {
         throw "PyInstaller finished without producing the expected file: $outputPath"
     }
 
-    $outputFile = Get-Item -LiteralPath $outputPath
-    $outputSizeMb = [Math]::Round($outputFile.Length / 1MB, 2)
+    $outputSizeBytes = (
+        Get-ChildItem -LiteralPath $outputDir -Recurse -File |
+            Measure-Object -Property Length -Sum
+    ).Sum
+    $outputSizeMb = [Math]::Round($outputSizeBytes / 1MB, 2)
 
     Write-Host ""
     Write-Host "Windows executable built successfully." -ForegroundColor Green
-    Write-Host "Output: $outputPath"
-    Write-Host "Size: $outputSizeMb MB"
+    Write-Host "Output directory: $outputDir"
+    Write-Host "Launcher: $outputPath"
+    Write-Host "Directory size: $outputSizeMb MB"
 }
 finally {
     Pop-Location
