@@ -7,6 +7,7 @@ import StatsView from "./views/StatsView.vue";
 import { useReminderStore } from "./stores/reminder";
 import { reminderApi } from "./services/tauri";
 import { setLanguage, t } from "./services/i18n";
+import { useTransientNotice } from "./services/transient-notice";
 
 const store = useReminderStore();
 // 该查询参数由 Rust 在创建独立提醒窗口时写入；不依赖路由库，避免为两条固定窗口入口
@@ -23,7 +24,7 @@ const aboutVisible = ref(false);
 // 浏览器预览没有 Tauri 运行时可查询版本，回退值必须与打包配置同步，
 // 否则“关于应用”和真实安装包会显示不同版本，影响发布验收。
 const aboutVersion = ref("1.0.0");
-const notice = ref<string | null>(null);
+const { message: notice, show: showNotice, dismiss: dismissNotice } = useTransientNotice();
 
 watch(() => store.settings?.theme, (theme) => document.documentElement.dataset.theme = theme ?? "system", { immediate: true });
 watch(() => store.settings?.language, (language) => setLanguage(language ?? "zh_CN"), { immediate: true });
@@ -35,9 +36,9 @@ onMounted(() => {
     void reminderApi.getAppVersion().then((version) => { aboutVersion.value = version; });
     aboutVisible.value = true;
   }).then((unlisten) => { stopAboutListener = unlisten; });
-  void reminderApi.onDiagnosticsExported((path) => { notice.value = t("diagnosticsSaved", { path }); }).then((unlisten) => { stopDiagnosticsListener = unlisten; });
+  void reminderApi.onDiagnosticsExported((path) => { showNotice(t("diagnosticsSaved", { path })); }).then((unlisten) => { stopDiagnosticsListener = unlisten; });
 });
-onBeforeUnmount(() => { stopTraySettingsListener?.(); stopTrayStatsListener?.(); stopAboutListener?.(); stopDiagnosticsListener?.(); store.dispose(); });
+onBeforeUnmount(() => { stopTraySettingsListener?.(); stopTrayStatsListener?.(); stopAboutListener?.(); stopDiagnosticsListener?.(); dismissNotice(); store.dispose(); });
 </script>
 
 <template>
@@ -60,7 +61,7 @@ onBeforeUnmount(() => { stopTraySettingsListener?.(); stopTrayStatsListener?.();
       <aside class="today" :aria-label="t('today')"><h2>{{ t('today') }}</h2><dl><div><dt>{{ t('completedCycles') }}</dt><dd>{{ todayCycles }}</dd></div><div><dt>{{ t('currentStatus') }}</dt><dd>{{ phaseText }}</dd></div><div><dt>{{ t('nextReminder') }}</dt><dd>{{ store.snapshot?.targetEndAt ? t('scheduled') : t('notScheduled') }}</dd></div></dl><p>{{ t('trayNote') }}</p></aside>
     </section>
     <p v-if="store.error" class="error" role="alert">{{ store.error }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <p v-if="notice" class="notice" role="status">{{ notice }}<button type="button" class="notice-close" :aria-label="t('dismissNotice')" @click="dismissNotice">×</button></p>
     <div v-if="aboutVisible" class="dialog-backdrop" role="presentation" @click.self="aboutVisible = false">
       <section class="about-dialog" role="dialog" aria-modal="true" :aria-label="t('about')">
         <h2>{{ t('about') }}</h2>
@@ -82,7 +83,7 @@ onBeforeUnmount(() => { stopTraySettingsListener?.(); stopTrayStatsListener?.();
 * { box-sizing: border-box; } body { min-width: 320px; min-height: 100vh; margin: 0; background: var(--canvas); } button,input,select { font: inherit; } button:focus-visible,input:focus-visible,select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .app-shell { display: grid; grid-template-columns: 13.5rem minmax(0, 1fr); min-height: 100vh; background: var(--canvas); }
 .sidebar { display: flex; flex-direction: column; border-right: 1px solid var(--border); background: var(--surface); padding: 1.25rem .8rem; }.brand { display: flex; align-items: center; gap: .6rem; padding: .35rem .55rem 1.7rem; font-size: .95rem; font-weight: 700; }.brand-mark { display: grid; width: 2.05rem; height: 2.05rem; place-items: center; border: 1px solid var(--accent); border-radius: .55rem; color: #fff; background: var(--accent); font-size: .7rem; } nav { display: grid; gap: .25rem; } nav button { border: 0; border-radius: .5rem; background: transparent; color: var(--text-muted); cursor: pointer; padding: .7rem .75rem; text-align: left; } nav button.active { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text-main); } nav button:disabled { cursor: not-allowed; opacity: .45; } footer { margin-top: auto; border-top: 1px solid var(--border); color: var(--positive); font-size: .86rem; line-height: 1.6; padding: 1rem .55rem .2rem; } footer small { color: var(--text-muted); }.status-dot { display: inline-block; width: .45rem; height: .45rem; border-radius: 50%; background: var(--positive); margin-right: .4rem; }
-.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; min-height: 100vh; }.today { border-left: 1px solid var(--border); background: var(--surface); padding: 2rem 1.25rem; }.today h2 { margin: 0 0 1.5rem; font-size: 1.25rem; }.today dl { display: grid; margin: 0; }.today dl div { display: grid; gap: .3rem; border-top: 1px solid var(--border); padding: 1rem 0; }.today dt { color: var(--text-muted); font-size: .85rem; }.today dd { margin: 0; color: var(--text-main); font-weight: 650; }.today p { border-top: 1px solid var(--border); color: var(--text-muted); font-size: .86rem; line-height: 1.6; padding-top: 1rem; }.loading { display: grid; place-items: center; color: var(--text-muted); }.error,.notice { position: fixed; right: 1rem; bottom: 1rem; max-width: 26rem; border-radius: .5rem; padding: .8rem 1rem; }.error { border: 1px solid #d4616c; background: #481f29; color: #ffe8eb; }.notice { border: 1px solid var(--positive); background: var(--surface-raised); color: var(--text-main); }.dialog-backdrop { position: fixed; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 45%); padding: 1rem; }.about-dialog { width: min(28rem, 100%); border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); box-shadow: 0 1.25rem 3rem rgb(0 0 0 / 25%); padding: 1.25rem; }.about-dialog h2 { margin-top: 0; }.about-dialog p { color: var(--text-muted); line-height: 1.6; }.about-dialog button { border: 1px solid var(--border); border-radius: .45rem; background: var(--surface-raised); color: var(--text-main); cursor: pointer; padding: .5rem .85rem; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; min-height: 100vh; }.today { border-left: 1px solid var(--border); background: var(--surface); padding: 2rem 1.25rem; }.today h2 { margin: 0 0 1.5rem; font-size: 1.25rem; }.today dl { display: grid; margin: 0; }.today dl div { display: grid; gap: .3rem; border-top: 1px solid var(--border); padding: 1rem 0; }.today dt { color: var(--text-muted); font-size: .85rem; }.today dd { margin: 0; color: var(--text-main); font-weight: 650; }.today p { border-top: 1px solid var(--border); color: var(--text-muted); font-size: .86rem; line-height: 1.6; padding-top: 1rem; }.loading { display: grid; place-items: center; color: var(--text-muted); }.error,.notice { position: fixed; right: 1rem; bottom: 1rem; max-width: 26rem; border-radius: .5rem; padding: .8rem 1rem; }.error { border: 1px solid #d4616c; background: #481f29; color: #ffe8eb; }.notice { display: flex; align-items: start; gap: .7rem; border: 1px solid var(--positive); background: var(--surface-raised); color: var(--text-main); }.notice-close { flex: 0 0 auto; border: 0; border-radius: .3rem; background: transparent; color: var(--text-main); cursor: pointer; font-size: 1.15rem; line-height: 1; padding: .08rem .3rem; }.dialog-backdrop { position: fixed; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / 45%); padding: 1rem; }.about-dialog { width: min(28rem, 100%); border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); box-shadow: 0 1.25rem 3rem rgb(0 0 0 / 25%); padding: 1.25rem; }.about-dialog h2 { margin-top: 0; }.about-dialog p { color: var(--text-muted); line-height: 1.6; }.about-dialog button { border: 1px solid var(--border); border-radius: .45rem; background: var(--surface-raised); color: var(--text-main); cursor: pointer; padding: .5rem .85rem; }
 @media (max-width: 860px) { .app-shell { grid-template-columns: 1fr; }.sidebar { flex-direction: row; align-items: center; gap: .5rem; border-right: 0; border-bottom: 1px solid var(--border); padding: .7rem; }.brand { padding: 0 .4rem; }.sidebar nav { display: flex; flex: 1; }.sidebar footer { display: none; }.workspace { grid-template-columns: 1fr; min-height: 0; }.today { border-top: 1px solid var(--border); border-left: 0; }.today dl { grid-template-columns: repeat(3, 1fr); gap: 1rem; }.today dl div { border-top: 0; }.today p { display: none; } }
 @media (max-width: 560px) { .brand span:last-child { display: none; }.sidebar nav button { padding: .55rem .35rem; }.today dl { grid-template-columns: 1fr; gap: 0; }.today { padding: 1.1rem; } }
 </style>
