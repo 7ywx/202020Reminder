@@ -1,0 +1,34 @@
+[package]
+name = "twenty_twenty_twenty_reminder"
+version = "1.0.0"
+description = "202020Reminder 的 Tauri 2 桌面版本"
+authors = ["7ywx"]
+edition = "2021"
+
+# Cargo 清单字段的完整定义见 Rust 官方文档；这里保留最小配置，避免迁移版引入未使用的构建选项。
+
+[lib]
+# `_lib` 后缀用于使库名称与二进制名称保持唯一。在 Windows 上同名会触发 Cargo 的已知冲突，
+# 因此不能为了简写而移除它，否则发布构建可能失败。
+name = "twenty_twenty_twenty_reminder_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri-plugin-autostart = "2.5.1"
+tauri-plugin-notification = "2.3.3"
+tauri-plugin-single-instance = "2.4.3"
+tauri-plugin-window-state = "2.4.1"
+chrono = { version = "0.4.45", features = ["serde"] }
+thiserror = "2.0.19"
+tempfile = "3"
+tokio = { version = "1.53.1", features = ["time"] }
+# 仅用于 Windows 原子替换设置/统计文件。标准库在 Windows 上不能保证 rename 覆盖旧文件，
+# 直接删除旧文件会在断电或崩溃时留下数据丢失窗口。
+windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_StationsAndDesktops", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }

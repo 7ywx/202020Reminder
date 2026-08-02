@@ -1,0 +1,3 @@
+allowBuilds:
+  # Vite 依赖 esbuild 的平台二进制；显式允许这一项，既保持可复现安装，也不放开任意依赖脚本。
+  esbuild: true

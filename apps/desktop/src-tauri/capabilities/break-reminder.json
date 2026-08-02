@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "break-reminder",
+  "description": "仅供独立休息提醒窗口读取状态、监听事件并提交既有提醒动作的最小权限；全屏模式会为每台显示器创建同一前缀的独立窗口。",
+  "windows": ["break-reminder-*"],
+  "permissions": ["core:default"]
+}
