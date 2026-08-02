@@ -48,5 +48,6 @@ def resolve_tray_menu_state(
         pause_text=text("pause", language),
         pause_enabled=pause_enabled,
         break_enabled=is_started and not is_on_break and not is_waiting_break_confirmation,
-        reset_enabled=not is_on_break and not is_waiting_break_confirmation,
+        # 未开始时没有可重置的进度；禁用动作还能避免“重置”被误解成另一种开始方式。
+        reset_enabled=is_started and not is_on_break and not is_waiting_break_confirmation,
     )

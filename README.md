@@ -43,6 +43,8 @@ Long screen sessions make it easy to forget to blink, look away, or take a short
 - **Clear countdowns**: 20-minute eye-use countdown and 20-second break countdown
 - **Flexible reminders**: tray notification, popup reminder, and fullscreen overlay
 - **Local day/week statistics**: hourly in-app focus time, break outcomes, completion rate, and 365 days of history
+- **Clear action hierarchy**: an adaptive primary action, direct Settings access, and a low-frequency More menu
+- **Manual update checks**: GitHub Releases is queried only after you click Check for Updates; nothing is downloaded or installed automatically
 - **Privacy-first**: no ads, no account, no tracking
 
 > This project is not medical software and is not a substitute for professional diagnosis or treatment.
@@ -77,7 +79,7 @@ Long screen sessions make it easy to forget to blink, look away, or take a short
 
 ### For normal users
 
-Download the latest **`202020Reminder.exe`** from **GitHub Releases** and run it directly.
+Download the latest **`windows-x64-onedir.zip`** from **GitHub Releases**, extract it, and run **`202020Reminder.exe`**.
 
 > Python is not required if you use the packaged executable.
 
@@ -113,6 +115,12 @@ uv run 202020reminder
 | Break prompt                                                                          | Fullscreen break overlay                                                                              |
 | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | <img src="docs/images/screenshots/break-prompt.png" alt="Break prompt" width="480" /> | <img src="docs/images/screenshots/fullscreen-break.png" alt="Fullscreen break overlay" width="480" /> |
+
+### Dark mode
+
+| Dark control panel | Dark settings | Dark More menu |
+|---|---|---|
+| <img src="docs/images/screenshots/control-panel-dark.png" alt="Dark control panel" width="390" /> | <img src="docs/images/screenshots/settings-dialog-dark.png" alt="Dark settings" width="240" /> | <img src="docs/images/screenshots/more-menu-dark.png" alt="Dark More menu" width="190" /> |
 
 ---
 
@@ -234,7 +242,7 @@ uv run python -m PyInstaller 202020Reminder.spec
 The executable will be generated here:
 
 ```text
-dist/202020Reminder.exe
+dist/202020Reminder/202020Reminder.exe
 ```
 
 To pull the latest clean `develop` branch and build it with one command, run:
@@ -271,12 +279,17 @@ After a successful branch build, download the executable from the run's `Artifac
 ├─ src/twenty_twenty_twenty_reminder/
 │  ├─ app.py
 │  ├─ config.py
+│  ├─ dashboard.py
+│  ├─ theme.py
+│  ├─ update_checker.py
+│  ├─ windows.py
 │  ├─ assets/
 │  │  └─ icon.svg
 │  ├─ __init__.py
 │  └─ __main__.py
 ├─ scripts/
 │  ├─ build-windows.ps1
+│  ├─ render-theme-previews.py
 │  ├─ update-and-build.ps1
 │  └─ run_202020reminder.py
 ├─ tests/
@@ -309,11 +322,13 @@ After a successful branch build, download the executable from the run's `Artifac
 - [X] Auto start on boot
 - [X] Idle, lock, and sleep-resume detection
 - [X] Simplified Chinese/English UI
-- [X] Tagged portable `.exe` release with SHA-256 checksum
+- [X] Tagged fast-starting `onedir` ZIP release with SHA-256 checksum
 - [X] System-aware dark mode
 - [X] Fullscreen app detection / do-not-disturb mode
 - [X] Pause for 30 minutes / 1 hour / 2 hours
 - [X] Break-completion encouragement with today's count
+- [X] User-initiated checks for stable GitHub releases, with no background networking or automatic update
+- [X] Unified dark theme for the dashboard, settings dialog, and More menu
 
 ---
 
@@ -322,6 +337,8 @@ After a successful branch build, download the executable from the run's `Artifac
 **202020Reminder does not collect, upload, sell, or share any data.**
 
 All settings and statistics are stored locally on your computer. There is no account system, no analytics SDK, no ads, and no tracking.
+
+The only optional network action is a user-initiated Check for Updates. It requests the latest stable version number from the public GitHub Releases API. The app does not make this request at startup or in the background, upload settings, statistics, or diagnostics, or automatically download and replace the program. As with any normal network request, GitHub can see the source IP address.
 
 ---
 

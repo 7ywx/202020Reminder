@@ -29,7 +29,7 @@ from .config import (
 )
 from .constants import APP_DISPLAY_NAME, DEFAULT_DISTANCE_TEXT, DEFAULT_DISTANCE_TEXT_EN
 from .i18n import text
-from .theme import apply_widget_theme, is_dark_theme
+from .theme import apply_widget_theme, is_dark_theme, settings_style_sheet
 
 
 class BreakPromptWindow(QWidget):
@@ -407,6 +407,7 @@ class SettingsDialog(QDialog):
             return text(key, settings.language, **values)
 
         super().__init__(parent)
+        self.setObjectName("settingsDialog")
         self.setWindowTitle(tr("settings_title"))
         self.setMinimumWidth(460)
 
@@ -480,12 +481,12 @@ class SettingsDialog(QDialog):
         self.language.setCurrentIndex(max(0, language_index))
 
         reminder_mode_tip = QLabel(tr("reminder_mode_tip"))
+        reminder_mode_tip.setObjectName("secondaryText")
         reminder_mode_tip.setWordWrap(True)
-        reminder_mode_tip.setStyleSheet("color: #64748b;")
 
         flow_tip = QLabel(tr("flow_tip"))
+        flow_tip.setObjectName("secondaryText")
         flow_tip.setWordWrap(True)
-        flow_tip.setStyleSheet("color: #64748b;")
 
         form = QFormLayout()
         form.addRow(tr("focus_duration"), self.work_minutes)
@@ -507,6 +508,16 @@ class SettingsDialog(QDialog):
         form.addRow(tr("language"), self.language)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        save_button = buttons.button(QDialogButtonBox.StandardButton.Save)
+        cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        # Windows 的标准按钮文字由系统语言决定，可能与应用内语言不同；这里显式翻译，
+        # 避免中文设置窗口出现英文 Save/Cancel，且对象名用于突出保存这一主操作。
+        save_button.setText(tr("save"))
+        save_button.setObjectName("saveButton")
+        save_button.setAccessibleName(tr("save"))
+        cancel_button.setText(tr("cancel"))
+        cancel_button.setObjectName("cancelButton")
+        cancel_button.setAccessibleName(tr("cancel"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
 
@@ -515,7 +526,9 @@ class SettingsDialog(QDialog):
         layout.addWidget(reminder_mode_tip)
         layout.addWidget(flow_tip)
         layout.addWidget(buttons)
-        apply_widget_theme(self, dark=is_dark_theme(settings.theme))
+        # 设置窗口包含 Windows 原生输入子控件，必须使用完整的显式样式；仅替换父窗口
+        # 背景色会造成浅色输入框配浅色文字，正是本次可读性问题的根因。
+        self.setStyleSheet(settings_style_sheet(dark=is_dark_theme(settings.theme)))
 
     def to_settings(self) -> Settings:
         language = self.language.currentData()

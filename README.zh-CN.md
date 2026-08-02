@@ -43,6 +43,8 @@
 - **倒计时清晰**：20分钟用眼倒计时+20秒休息倒计时
 - **提醒方式灵活**：右下角轻提示、小弹窗置顶、全屏遮罩都支持
 - **日/周统计只在本地**：按小时和日期记录应用内用眼时长、休息执行与完成率，支持最近365天历史
+- **操作入口清晰**：动态主按钮、设置直达入口和低频功能“更多”菜单各司其职
+- **手动检查更新**：仅在点击“检查更新”后查询GitHub Releases，不自动下载或安装
 - **隐私友好**：无广告、无登录、无埋点、无数据上传
 
 > 说明：本项目不是医疗软件，不能替代专业诊断或治疗。如果长期出现明显眼痛、视物模糊、头痛、飞蚊、闪光感等症状，请及时咨询眼科医生。
@@ -78,7 +80,7 @@
 
 ### 普通用户
 
-从**GitHub Releases**下载最新的**`202020Reminder.exe`**，双击运行即可。
+从 **GitHub Releases** 下载最新的 **`windows-x64-onedir.zip`**，解压后双击 **`202020Reminder.exe`**。
 
 > 使用打包好的exe不需要安装Python。
 
@@ -112,6 +114,12 @@ uv run 202020reminder
 | 休息提醒弹窗 | 全屏休息遮罩 |
 |---|---|
 | <img src="docs/images/screenshots/break-prompt.png" alt="休息提醒弹窗" width="480" /> | <img src="docs/images/screenshots/fullscreen-break.png" alt="全屏休息遮罩" width="480" /> |
+
+### 深色模式
+
+| 深色控制面板 | 深色设置窗口 | 深色“更多”菜单 |
+|---|---|---|
+| <img src="docs/images/screenshots/control-panel-dark.png" alt="深色控制面板" width="390" /> | <img src="docs/images/screenshots/settings-dialog-dark.png" alt="深色设置窗口" width="240" /> | <img src="docs/images/screenshots/more-menu-dark.png" alt="深色更多菜单" width="190" /> |
 
 ---
 
@@ -233,7 +241,7 @@ uv run python -m PyInstaller 202020Reminder.spec
 打包结果位于：
 
 ```text
-dist/202020Reminder.exe
+dist/202020Reminder/202020Reminder.exe
 ```
 
 需要一键完成“拉取`develop`分支最新代码并打包”时，确保工作区没有未提交修改，然后执行：
@@ -270,12 +278,17 @@ dist/202020Reminder.exe
 ├─ src/twenty_twenty_twenty_reminder/
 │  ├─ app.py
 │  ├─ config.py
+│  ├─ dashboard.py
+│  ├─ theme.py
+│  ├─ update_checker.py
+│  ├─ windows.py
 │  ├─ assets/
 │  │  └─ icon.svg
 │  ├─ __init__.py
 │  └─ __main__.py
 ├─ scripts/
 │  ├─ build-windows.ps1
+│  ├─ render-theme-previews.py
 │  ├─ update-and-build.ps1
 │  └─ run_202020reminder.py
 ├─ tests/
@@ -308,11 +321,13 @@ dist/202020Reminder.exe
 - [x] 开机自启动
 - [x] 系统空闲、锁屏与睡眠恢复检测
 - [x] 应用内中英文切换
-- [x] 标签自动发布便携版`.exe`和SHA-256校验文件
+- [x] 标签自动发布快速启动版 `onedir` ZIP 和 SHA-256 校验文件
 - [x] 跟随系统的深色模式
 - [x] 全屏应用检测/免打扰模式
 - [x] 暂停30分钟/1小时/2小时
 - [x] 显示今日完成次数的休息正反馈
+- [x] 手动检查GitHub正式发行版，不后台联网、不自动更新
+- [x] 深色控制面板、设置窗口和“更多”菜单的统一主题
 
 ---
 
@@ -321,6 +336,8 @@ dist/202020Reminder.exe
 **202020Reminder不会收集、上传、出售或分享任何数据。**
 
 所有设置和统计信息都只保存在用户本机。没有账号系统，没有广告，没有分析SDK，也没有跟踪行为。
+
+唯一的可选联网行为是用户主动点击“检查更新”：程序会向GitHub Releases公共接口请求最新正式版本号。程序不会在启动时或后台自动请求，不会上传配置、统计或诊断信息，也不会自动下载或覆盖程序。与普通网络请求相同，GitHub能够看到请求的来源IP地址。
 
 ---
 

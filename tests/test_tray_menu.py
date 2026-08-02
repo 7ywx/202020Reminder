@@ -66,7 +66,7 @@ def test_initial_tray_menu_starts_without_pause_or_break() -> None:
     assert state.pause_text == "暂停"
     assert state.pause_enabled is False
     assert state.break_enabled is False
-    assert state.reset_enabled is True
+    assert state.reset_enabled is False
 
 
 def test_break_tray_menu_disables_work_actions() -> None:
