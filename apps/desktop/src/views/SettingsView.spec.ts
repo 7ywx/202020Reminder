@@ -28,4 +28,18 @@ describe("SettingsView", () => {
     await wrapper.find("form").trigger("submit.prevent");
     expect(wrapper.emitted("save")?.[0]?.[0]).toEqual(settings);
   });
+
+  it("将每个 checkbox 和文字绑定为统一的可点击设置项", () => {
+    const wrapper = mount(SettingsView, { props: { settings } });
+    const checkboxRows = wrapper.findAll("label.setting-checkbox");
+
+    expect(checkboxRows).toHaveLength(10);
+    for (const row of checkboxRows) {
+      expect(row.find('input[type="checkbox"]').exists()).toBe(true);
+      expect(row.find("span").text()).not.toBe("");
+    }
+    expect(wrapper.find(".methods-grid").exists()).toBe(true);
+    expect(wrapper.find(".system-grid").exists()).toBe(true);
+    expect(wrapper.findAll(".support-actions .secondary-button")).toHaveLength(3);
+  });
 });
