@@ -91,24 +91,43 @@ async function showAbout(): Promise<void> {
     </header>
     <form @submit.prevent="save">
       <fieldset><legend>{{ t('reminderRule') }}</legend>
-        <label>{{ t('focusDuration') }}<input v-model.number="draft.workMinutes" type="number" min="1" max="180"></label>
-        <label>{{ t('breakDuration') }}<input v-model.number="draft.breakSeconds" type="number" min="5" max="600"></label>
-        <label>{{ t('snoozeDuration') }}<input v-model.number="draft.snoozeMinutes" type="number" min="1" max="10"></label>
-        <label>{{ t('distance') }}<input v-model.trim="draft.distanceText" type="text" maxlength="120"></label>
+        <div class="settings-grid">
+          <label class="setting-field">{{ t('focusDuration') }}<input v-model.number="draft.workMinutes" type="number" min="1" max="180"></label>
+          <label class="setting-field">{{ t('breakDuration') }}<input v-model.number="draft.breakSeconds" type="number" min="5" max="600"></label>
+          <label class="setting-field">{{ t('snoozeDuration') }}<input v-model.number="draft.snoozeMinutes" type="number" min="1" max="10"></label>
+          <label class="setting-field">{{ t('distance') }}<input v-model.trim="draft.distanceText" type="text" maxlength="120"></label>
+        </div>
       </fieldset>
       <fieldset><legend>{{ t('reminderMethods') }}</legend>
-        <label><input v-model="draft.enableNotifications" type="checkbox">{{ t('notification') }}</label><button type="button" class="permission" @click="requestNotificationPermission">{{ t('requestPermission') }}</button><p v-if="notificationStatus" class="permission-status" role="status">{{ notificationStatus }}</p><label><input v-model="draft.enablePopup" type="checkbox">{{ t('popup') }}</label><label><input v-model="draft.enableFullscreen" type="checkbox">{{ t('fullscreen') }}</label><label><input v-model="draft.enableSound" type="checkbox">{{ t('sound') }}</label>
+        <div class="settings-grid methods-grid">
+          <label class="setting-checkbox"><input v-model="draft.enableNotifications" type="checkbox"><span>{{ t('notification') }}</span></label>
+          <button type="button" class="secondary-button permission" @click="requestNotificationPermission">{{ t('requestPermission') }}</button>
+          <label class="setting-checkbox"><input v-model="draft.enablePopup" type="checkbox"><span>{{ t('popup') }}</span></label>
+          <label class="setting-checkbox"><input v-model="draft.enableFullscreen" type="checkbox"><span>{{ t('fullscreen') }}</span></label>
+          <label class="setting-checkbox"><input v-model="draft.enableSound" type="checkbox"><span>{{ t('sound') }}</span></label>
+          <p v-if="notificationStatus" class="permission-status" role="status">{{ notificationStatus }}</p>
+        </div>
       </fieldset>
       <fieldset><legend>{{ t('systemAppearance') }}</legend>
-        <label><input v-model="draft.startOnBoot" type="checkbox">{{ t('startup') }}</label><label><input v-model="draft.startPaused" type="checkbox">{{ t('startPaused') }}</label><label><input v-model="draft.alwaysOnTop" type="checkbox">{{ t('alwaysOnTop') }}</label><label><input v-model="draft.autoPauseIdle" type="checkbox">{{ t('idlePause') }}</label><label><input v-model="draft.autoResumeIdle" :disabled="!draft.autoPauseIdle" type="checkbox">{{ t('autoResume') }}</label><label>{{ t('idleThreshold') }}<input v-model.number="draft.idleMinutes" :disabled="!draft.autoPauseIdle" type="number" min="1" max="60"></label><label><input v-model="draft.deferInFullscreen" type="checkbox">{{ t('fullscreenDefer') }}</label>
-        <label>{{ t('theme') }}<select v-model="draft.theme"><option value="system">{{ t('system') }}</option><option value="light">{{ t('light') }}</option><option value="dark">{{ t('dark') }}</option></select></label>
-        <label>{{ t('language') }}<select v-model="draft.language"><option value="zh_CN">简体中文</option><option value="en">English</option></select></label>
+        <div class="settings-grid system-grid">
+          <label class="setting-checkbox"><input v-model="draft.startOnBoot" type="checkbox"><span>{{ t('startup') }}</span></label>
+          <label class="setting-checkbox"><input v-model="draft.startPaused" type="checkbox"><span>{{ t('startPaused') }}</span></label>
+          <label class="setting-checkbox"><input v-model="draft.alwaysOnTop" type="checkbox"><span>{{ t('alwaysOnTop') }}</span></label>
+          <label class="setting-checkbox"><input v-model="draft.autoPauseIdle" type="checkbox"><span>{{ t('idlePause') }}</span></label>
+          <label class="setting-checkbox"><input v-model="draft.autoResumeIdle" :disabled="!draft.autoPauseIdle" type="checkbox"><span>{{ t('autoResume') }}</span></label>
+          <label class="setting-field setting-field-inline"><span>{{ t('idleThreshold') }}</span><input v-model.number="draft.idleMinutes" :disabled="!draft.autoPauseIdle" type="number" min="1" max="60"></label>
+          <label class="setting-checkbox"><input v-model="draft.deferInFullscreen" type="checkbox"><span>{{ t('fullscreenDefer') }}</span></label>
+          <label class="setting-field setting-field-inline"><span>{{ t('theme') }}</span><select v-model="draft.theme"><option value="system">{{ t('system') }}</option><option value="light">{{ t('light') }}</option><option value="dark">{{ t('dark') }}</option></select></label>
+          <label class="setting-field setting-field-inline"><span>{{ t('language') }}</span><select v-model="draft.language"><option value="zh_CN">简体中文</option><option value="en">English</option></select></label>
+        </div>
       </fieldset>
       <fieldset class="support"><legend>{{ t('support') }}</legend>
-        <button type="button" class="permission" @click="showAbout">{{ t('about') }}</button>
-        <button type="button" class="permission" :disabled="checkingUpdate" @click="checkUpdates">{{ checkingUpdate ? t('updateChecking') : t('checkUpdates') }}</button>
-        <button type="button" class="permission" :disabled="exportingDiagnostics" @click="exportDiagnostics">{{ exportingDiagnostics ? t('exportingDiagnostics') : t('exportDiagnostics') }}</button>
-        <button v-if="releaseUrl" type="button" class="permission" @click="openReleasePage">{{ t('openDownload') }}</button>
+        <div class="support-actions">
+          <button type="button" class="secondary-button" @click="showAbout">{{ t('about') }}</button>
+          <button type="button" class="secondary-button" :disabled="checkingUpdate" @click="checkUpdates">{{ checkingUpdate ? t('updateChecking') : t('checkUpdates') }}</button>
+          <button type="button" class="secondary-button" :disabled="exportingDiagnostics" @click="exportDiagnostics">{{ exportingDiagnostics ? t('exportingDiagnostics') : t('exportDiagnostics') }}</button>
+          <button v-if="releaseUrl" type="button" class="secondary-button" @click="openReleasePage">{{ t('openDownload') }}</button>
+        </div>
         <p v-if="supportStatus" class="permission-status" role="status">{{ supportStatus }}</p>
       </fieldset>
       <button type="submit" class="save">{{ t('save') }}</button>
@@ -117,5 +136,46 @@ async function showAbout(): Promise<void> {
 </template>
 
 <style scoped>
-.settings-view { max-width: 52rem; margin: 0 auto; padding: clamp(1.25rem, 4vw, 3rem); } header { display: grid; gap: .7rem; } h1 { margin: 0; font-size: 1.8rem; } p { color: var(--text-muted); } .back { justify-self: start; border: 0; border-radius: .35rem; background: transparent; color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; padding: .2rem 0; } form { display: grid; gap: 1rem; margin-top: 2rem; } fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem 1.2rem; border: 1px solid var(--border); border-radius: .75rem; padding: 1.2rem; } legend { color: var(--text-muted); font-weight: 650; padding: 0 .35rem; } label { display: grid; gap: .4rem; color: var(--text-main); } input,select { border: 1px solid var(--border); border-radius: .45rem; background: var(--surface); color: var(--text-main); font: inherit; padding: .5rem .6rem; } input[type="checkbox"] { accent-color: var(--accent); } .permission { justify-self: start; border: 1px solid var(--border); border-radius: .45rem; background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-weight: 650; padding: .5rem .65rem; }.permission:disabled { cursor: not-allowed; opacity: .55; }.support { grid-template-columns: repeat(3, max-content); }.permission-status { grid-column: 1 / -1; margin: 0; font-size: .88rem; }.save { justify-self: start; border: 0; border-radius: .6rem; background: var(--accent); color: #fff; cursor: pointer; font: inherit; font-weight: 650; padding: .7rem 1.25rem; } @media (max-width: 620px) { fieldset,.support { grid-template-columns: 1fr; } }
+.settings-view {
+  --control-height: 2.5rem;
+  --checkbox-size: 1.125rem;
+  --control-radius: .5rem;
+  --setting-gap: .55rem;
+  width: min(100%, 45rem);
+  margin: 0 auto;
+  padding: clamp(1rem, 2.5vw, 2rem);
+}
+header { display: grid; gap: .5rem; }
+header p { margin: .35rem 0 0; }
+h1 { margin: 0; font-size: 1.8rem; }
+p { color: var(--text-muted); }
+.back { justify-self: start; border: 0; border-radius: .35rem; background: transparent; color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; padding: .2rem 0; }
+form { display: grid; gap: 1rem; margin-top: 1.25rem; }
+fieldset { min-width: 0; margin: 0; border: 1px solid var(--border); border-radius: .75rem; padding: 1rem 1.25rem 1.125rem; }
+legend { color: var(--text-muted); font-weight: 650; padding: 0 .4rem; }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem 1.5rem; }
+.setting-field { display: grid; min-width: 0; gap: .4rem; color: var(--text-main); }
+.setting-field-inline { grid-template-columns: minmax(0, 1fr) 7.5rem; align-items: center; min-height: var(--control-height); gap: .75rem; }
+input:not([type="checkbox"]), select { width: 100%; height: var(--control-height); border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--surface); color: var(--text-main); font: inherit; padding: 0 .65rem; }
+.setting-checkbox { display: flex; align-items: center; min-width: 0; min-height: var(--control-height); gap: var(--setting-gap); color: var(--text-main); cursor: pointer; line-height: 1.35; }
+.setting-checkbox input { flex: 0 0 auto; width: var(--checkbox-size); height: var(--checkbox-size); margin: 0; accent-color: var(--accent); cursor: pointer; }
+.setting-checkbox:has(input:disabled) { cursor: not-allowed; opacity: .55; }
+.secondary-button { min-height: var(--control-height); border: 1px solid var(--border); border-radius: var(--control-radius); background: transparent; color: var(--accent); cursor: pointer; font: inherit; font-weight: 650; padding: .45rem .75rem; }
+.secondary-button:disabled { cursor: not-allowed; opacity: .55; }
+.methods-grid .permission { justify-self: start; }
+.permission-status { grid-column: 1 / -1; margin: 0; font-size: .88rem; }
+.support-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .625rem; }
+.support .permission-status { margin-top: .75rem; }
+.save { justify-self: start; min-height: 2.625rem; border: 0; border-radius: .6rem; background: var(--accent); color: #fff; cursor: pointer; font: inherit; font-weight: 650; padding: .55rem 1.25rem; }
+@media (max-width: 620px) {
+  .settings-view { padding: 1rem; }
+  .settings-grid { grid-template-columns: 1fr; }
+  .methods-grid .permission-status { grid-row: auto; }
+}
+@media (max-width: 420px) {
+  fieldset { padding-inline: 1rem; }
+  .setting-field-inline { grid-template-columns: 1fr; align-items: stretch; gap: .4rem; }
+  .support-actions { align-items: stretch; flex-direction: column; }
+  .support-actions .secondary-button { width: 100%; }
+}
 </style>
